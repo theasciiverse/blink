@@ -11,7 +11,7 @@ meets the viewer's grid at 1:1 as real characters; the design is in `../cine/DES
 
 ## Running it
 
-Needs `../cine` beside this folder (the renderer, a path dependency).
+Needs `../cine` beside this folder: the renderer, private repo theasciiverse/cine, a path dependency.
 
 ```sh
 cargo run --release -- --play              # play the opening in this terminal; q quits

@@ -1,7 +1,7 @@
 # blink (Asciiverse cinema)
 
 Apoorv Darshan's Compilm short *blink* (MIT), re-rendered natively for the terminal. Private repo
-theasciiverse/blink. The renderer is `../cine` (not in this repo; path dependency); its `DESIGN.md` holds the
+theasciiverse/blink. The renderer is `../cine` (its own repo, theasciiverse/cine; path dependency); its `DESIGN.md` holds the
 design, the decisions and what each take taught. Update that, not this file, with renderer lessons.
 
 - `compilm/` is the original repository (github.com/apoorvdarshan/compilm), ignored here; the film is in
