@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 /// Brightness of the whole film, on top of each shot's own exposure.
 const BASE_EXPOSURE: f32 = 2.0;
 
+/// The fastest `--play` goes.
+const MAX_FPS: f32 = 30.0;
+
 struct Film {
     frame: set::TermFrame,
     keys: set::Keys,
@@ -147,7 +150,15 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std
     let start = Instant::now();
     let mut frames = 0u32;
     let result = (|| -> std::io::Result<()> {
+        let mut next = Instant::now();
         loop {
+            // at most MAX_FPS: smooth enough, and leaves the machine and the
+            // terminal room to breathe
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            }
+            next = Instant::now() + Duration::from_secs_f32(1.0 / MAX_FPS);
             let tt = from + start.elapsed().as_secs_f32();
             if tt > to {
                 break;
