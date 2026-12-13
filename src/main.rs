@@ -16,7 +16,7 @@ mod timeline;
 use cine::focus::{focus, Lens};
 use cine::font::{Atlas, JETBRAINS_MONO};
 use cine::resolve::{resolve, Base, Cell, Level, Style};
-use cine::trace::{render, Camera};
+use cine::trace::{render, render_adaptive, Camera};
 use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,6 +35,8 @@ struct Film {
     cols: usize,
     rows: usize,
     ss: usize,
+    /// Adaptive sampling's tolerance, or 0 to trace every sample.
+    tol: f32,
 }
 
 impl Film {
@@ -42,8 +44,11 @@ impl Film {
         let (dw, dh) = (self.cols * 2, self.rows * 4);
         let shot = shots::camera(tt, &self.frame, &self.keys, self.cols as f32, self.rows as f32);
         let cam = Camera::look(shot.pos, shot.target, shot.lens);
+        let c0 = Instant::now();
         let world = set::world(tt, &self.frame, &self.keys, &self.term, &self.font);
-        let scene = render(&world, &cam, dw, dh, self.ss);
+        let c1 = Instant::now();
+        let scene = if self.tol > 0.0 { render_adaptive(&world, &cam, dw, dh, self.ss, self.tol) } else { render(&world, &cam, dw, dh, self.ss) };
+        let c2 = Instant::now();
 
         // depth of field from the shot's own lens: the circle of confusion
         // of something infinitely far, in dots
@@ -54,6 +59,7 @@ impl Film {
         let res = dw as f32 / 200.0;
         let lens = Lens { focus: focus_d, aperture, max_coc: 12.0 * res, glow_radius: 2.0 * res, glow_threshold: 1.2 };
         let (dots, dw, dh) = focus(&scene, &lens);
+        let c3 = Instant::now();
 
         // does the laptop's text meet our grid at 1:1 in this frame?
         let aspect = dw as f32 / dh as f32;
@@ -76,7 +82,9 @@ impl Film {
             text,
         };
         let (cells, levels) = resolve(&dots, dw, dh, &st);
-        let note = format!("t {tt:.2} {} text-scale {scale:.3}{}", timeline::shot_at(tt), if text { " TEXT" } else { "" });
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
+        let stages = format!("world {:.1} trace {:.1} focus {:.1} resolve {:.1}", ms(c0, c1), ms(c1, c2), ms(c2, c3), ms(c3, Instant::now()));
+        let note = format!("t {tt:.2} {} text-scale {scale:.3}{} [{stages}]", timeline::shot_at(tt), if text { " TEXT" } else { "" });
         (cells, levels, note)
     }
 }
@@ -93,6 +101,7 @@ fn main() {
         cols: num("cols", 100.0) as usize,
         rows: num("rows", 30.0) as usize,
         ss: num("ss", 3.0) as usize,
+        tol: num("tol", 0.0),
     };
     if a.iter().any(|s| s == "--play") {
         // the terminal's own size, unless asked for another
