@@ -15,29 +15,53 @@ pub struct Shot {
     pub fstop: f32,
     pub focus: Vec3,
     pub exposure: f32,
+    /// Framed for 100x30; false for the 1:1 shots, which fit any grid as is.
+    pub fit: bool,
 }
 
 fn hand(tt: f32, amp: f32, seed: i64, freq: f32) -> Vec3 {
     Vec3::new(tl::fbm(tt * freq, seed) * amp, tl::fbm(tt * freq, seed + 5) * amp, tl::fbm(tt * freq, seed + 9) * amp * 0.6)
 }
 
-/// Where the laptop's terminal sits on our grid at 1:1: its column 0 on our
-/// column 10, its row 0 on our row 3.
-pub const ALIGN: (f32, f32) = (10.0, 3.0);
+/// Where the laptop's terminal sits on our grid at 1:1: its 80 columns
+/// centred, and its screen centred in height (column 10, row 3 at 100x30).
+/// Whole cells, so the two grids meet.
+pub fn align(cols: f32, rows: f32) -> (f32, f32) {
+    (((cols - 80.0) / 2.0).round(), (rows / 2.0 - 11.5).floor())
+}
+
+/// The shape the shots were framed for: 100x30 cells, 200x120 dots.
+const FRAMED_ASPECT: f32 = 200.0 / 120.0;
 
 /// The camera square on to the screen, `cols` of our columns showing as
 /// many laptop columns times `scale`, aimed so that at scale 1 the grids meet.
 fn square_on(f: &TermFrame, scale: f32, lens: f32, cols: f32, rows: f32) -> (Vec3, Vec3) {
     let (x0, y0) = cell_local(0.0, 0.0);
-    let cx = x0 + (cols / 2.0 - (ALIGN.0 + 0.5)) * CHAR_W;
-    let cy = y0 - (rows / 2.0 - (ALIGN.1 + 0.5)) * LINE_H;
+    let al = align(cols, rows);
+    let cx = x0 + (cols / 2.0 - (al.0 + 0.5)) * CHAR_W;
+    let cy = y0 - (rows / 2.0 - (al.1 + 0.5)) * LINE_H;
     let c = f.world(cx, cy, 0.0);
     let width = cols * CHAR_W / scale;
     let d = width / 2.0 / (18.0 / lens);
     (c + f.ez * d, c)
 }
 
+/// The shot at `tt` on a grid of `cols` by `rows`. Lenses fit the width, so
+/// a taller grid shows more above and below; a wider one than 100x30 widens
+/// the lens instead, so nothing framed at 100x30 is cut off.
 pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
+    let mut s = framed(tt, f, k, cols, rows);
+    let aspect = cols / (2.0 * rows);
+    if s.fit && aspect > FRAMED_ASPECT {
+        // the same aperture in metres, so the blur keeps its size in the frame
+        let k = FRAMED_ASPECT / aspect;
+        s.lens *= k;
+        s.fstop *= k;
+    }
+    s
+}
+
+fn framed(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
     let hc = cell_world(f, HOME.0 as f32, HOME.1 as f32, 0.0);
     let sc = f.world(0.0, 0.0, 0.0);
     let n = f.ez;
@@ -46,13 +70,13 @@ pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
             // over the programmer's shoulder, square on to the laptop
             let u = tl::smooth(tl::inv(0.0, 7.8, tt));
             let pos = sc + n * tl::lerp(1.45, 1.28, u) + Vec3::new(0.30, 0.0, 0.0) + hand(tt, 0.004, 1, 0.6);
-            Shot { pos, target: pos - n, lens: 35.0, fstop: 2.0, focus: sc, exposure: 0.6 }
+            Shot { pos, target: pos - n, lens: 35.0, fstop: 2.0, focus: sc, exposure: 0.6, fit: true }
         }
         "S02_screen" => {
             // the push in: from texture to real characters, landing on 1:1
             let s = tl::lerp(0.55, 1.0, tl::smooth(tl::inv(7.8, 9.7, tt)));
             let (pos, target) = square_on(f, s, 50.0, cols, rows);
-            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: target, exposure: 0.2 }
+            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: target, exposure: 0.2, fit: false }
         }
         "S04_landing" => {
             // low on the keyboard beside the A key, looking up at the end
@@ -61,20 +85,20 @@ pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
             let look_up = tl::smooth(tl::inv(17.8, 18.3, tt));
             let pos = ka + Vec3::new(-0.05, -0.088, 0.020) + Vec3::new(0.008, 0.012, 0.0) * u + hand(tt, 0.0012, 4, 0.6);
             let target = ka + Vec3::new(0.004, 0.0, 0.010 + 0.035 * look_up);
-            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: set::cursor_centre(tt, f, k), exposure: 0.6 }
+            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: set::cursor_centre(tt, f, k), exposure: 0.6, fit: true }
         }
         "S05_hops" | "S05c_off" => {
             let c = set::cursor_centre(tt, f, k);
             let u = tl::smooth(tl::inv(18.4, 22.0, tt));
             let pos = Vec3::new(0.065, -0.205, 0.862).lerp(Vec3::new(0.075, -0.19, 0.858), u) + hand(tt, 0.0015, 5, 0.6);
             let target = Vec3::new(-0.03, 0.02, 0.79).lerp(c, 0.3);
-            Shot { pos, target, lens: 35.0, fstop: 5.6, focus: c, exposure: 0.9 }
+            Shot { pos, target, lens: 35.0, fstop: 5.6, focus: c, exposure: 0.9, fit: true }
         }
         "S05b_text" => {
             // restaged: the screen at 1:1 again, so "hello" is typed onto
             // the viewer's grid in real characters
             let (pos, target) = square_on(f, 1.0, 50.0, cols, rows);
-            Shot { pos, target, lens: 50.0, fstop: 5.6, focus: target, exposure: 0.2 }
+            Shot { pos, target, lens: 50.0, fstop: 5.6, focus: target, exposure: 0.2, fit: false }
         }
         _ => {
             // extreme macro on the prompt; pulls back as it pops out, then
@@ -85,7 +109,7 @@ pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
             let tgt = if tt > t::POP { hc.lerp(cc, tl::smooth(tl::inv(t::POP, 14.75, tt))) } else { hc };
             let pos = hc + n * d + Vec3::new(0.0, 0.0, 0.004) - Vec3::new(0.0, 0.0, 0.03) * tl::smooth(tl::inv(14.5, 14.75, tt)) + hand(tt, 0.0004, 3, 1.0);
             let focus = if tt < t::POP { hc } else { cc };
-            Shot { pos, target: tgt, lens: 100.0, fstop: 9.0, focus, exposure: -0.3 }
+            Shot { pos, target: tgt, lens: 100.0, fstop: 9.0, focus, exposure: -0.3, fit: true }
         }
     }
 }

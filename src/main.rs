@@ -2,8 +2,10 @@
 //! S05c, 0 to 22 s) traced live from its own geometry and timeline.
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
-//!   blink --play [--from=0] [--to=22]     play in this terminal; q quits
-//!   options: --ss=3 (samples per dot, each way) --cols=100 --rows=30
+//!   blink --play [--from=0] [--to=22]     play in this terminal, at its size
+//!                                         as it changes; q quits
+//!   options: --ss=3 (samples per dot, each way; when playing, 2 on big
+//!   terminals) --cols=100 --rows=30 (when playing, a fixed size instead)
 //!
 //! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
 
@@ -45,7 +47,9 @@ impl Film {
         let focus_d = (shot.focus - shot.pos).dot(cam.fwd).max(0.003);
         let lens_radius = shot.lens / 1000.0 / (2.0 * shot.fstop);
         let aperture = lens_radius / focus_d * dw as f32 / (2.0 * cam.tan_half());
-        let lens = Lens { focus: focus_d, aperture, max_coc: 12.0, glow_radius: 2.0, glow_threshold: 1.2 };
+        // blur and glow limits were set at 200 dots wide; keep their size in the frame
+        let res = dw as f32 / 200.0;
+        let lens = Lens { focus: focus_d, aperture, max_coc: 12.0 * res, glow_radius: 2.0 * res, glow_threshold: 1.2 };
         let (dots, dw, dh) = focus(&scene, &lens);
 
         // does the laptop's text meet our grid at 1:1 in this frame?
@@ -78,7 +82,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let opt = |k: &str| a.iter().find_map(|s| s.strip_prefix(&format!("--{k}="))).map(|s| s.to_string());
     let num = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
-    let film = Film {
+    let mut film = Film {
         frame: set::TermFrame::new(),
         keys: set::keys(),
         term: Arc::new(timeline::Term::new()),
@@ -88,7 +92,9 @@ fn main() {
         ss: num("ss", 3.0) as usize,
     };
     if a.iter().any(|s| s == "--play") {
-        play(&film, num("from", 0.0), num("to", timeline::END)).unwrap();
+        // the terminal's own size, unless asked for another
+        let fixed = opt("cols").is_some() || opt("rows").is_some();
+        play(&mut film, fixed, opt("ss").is_none(), num("from", 0.0), num("to", timeline::END)).unwrap();
         return;
     }
     // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T
@@ -125,7 +131,15 @@ fn main() {
     }
 }
 
-fn play(film: &Film, from: f32, to: f32) -> std::io::Result<()> {
+/// Samples per dot, each way, for a grid: 3 at 100x30, fewer on big grids,
+/// where each dot is small and the cost grows with every cell.
+fn auto_ss(cols: usize, rows: usize) -> usize {
+    (3.0 * (3000.0 / (cols * rows) as f32).sqrt()).round().clamp(2.0, 3.0) as usize
+}
+
+/// Plays from `from` to `to` in real time, following the terminal's size as
+/// it changes unless `fixed`.
+fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std::io::Result<()> {
     use crossterm::{cursor, event, execute, terminal};
     let mut out = std::io::stdout();
     terminal::enable_raw_mode()?;
@@ -138,9 +152,21 @@ fn play(film: &Film, from: f32, to: f32) -> std::io::Result<()> {
             if tt > to {
                 break;
             }
-            let (cells, _, _) = film.frame_at(tt);
             let mut s = String::from("\x1b[?2026h\x1b[H");
-            s.push_str(&cine::out::ansi(&cells, film.cols).replace('\n', "\r\n"));
+            if !fixed {
+                let (c, r) = terminal::size()?;
+                let (c, r) = ((c as usize).max(20), (r as usize).max(8));
+                if (c, r) != (film.cols, film.rows) {
+                    (film.cols, film.rows) = (c, r);
+                    if adapt_ss {
+                        film.ss = auto_ss(c, r);
+                    }
+                    s.push_str("\x1b[2J");
+                }
+            }
+            let (cells, _, _) = film.frame_at(tt);
+            // no newline after the last row: on a full terminal it would scroll
+            s.push_str(&cine::out::ansi(&cells, film.cols).trim_end_matches('\n').replace('\n', "\r\n"));
             s.push_str("\x1b[?2026l");
             out.write_all(s.as_bytes())?;
             out.flush()?;
