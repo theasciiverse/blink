@@ -149,6 +149,7 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
     let start = Instant::now();
     let mut frames = 0u32;
+    let (mut render_t, mut write_t, mut bytes) = (0f64, 0f64, 0usize);
     let result = (|| -> std::io::Result<()> {
         let mut next = Instant::now();
         loop {
@@ -175,12 +176,17 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std
                     s.push_str("\x1b[2J");
                 }
             }
+            let t0 = Instant::now();
             let (cells, _, _) = film.frame_at(tt);
+            render_t += t0.elapsed().as_secs_f64();
             // no newline after the last row: on a full terminal it would scroll
             s.push_str(&cine::out::ansi(&cells, film.cols).trim_end_matches('\n').replace('\n', "\r\n"));
             s.push_str("\x1b[?2026l");
+            let t1 = Instant::now();
             out.write_all(s.as_bytes())?;
             out.flush()?;
+            write_t += t1.elapsed().as_secs_f64();
+            bytes += s.len();
             frames += 1;
             while event::poll(Duration::from_millis(0))? {
                 if let event::Event::Key(k) = event::read()? {
@@ -195,6 +201,16 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std
     execute!(out, cursor::Show, terminal::LeaveAlternateScreen)?;
     terminal::disable_raw_mode()?;
     let secs = start.elapsed().as_secs_f32();
-    eprintln!("{frames} frames in {secs:.1} s ({:.1} fps)", frames as f32 / secs);
+    let n = frames.max(1) as f64;
+    eprintln!(
+        "{frames} frames in {secs:.1} s ({:.1} fps) at {}x{}, ss {}: render {:.0} ms, write {:.0} ms, {:.0} KB a frame",
+        frames as f32 / secs,
+        film.cols,
+        film.rows,
+        film.ss,
+        render_t / n * 1000.0,
+        write_t / n * 1000.0,
+        bytes as f64 / n / 1024.0
+    );
     result
 }
