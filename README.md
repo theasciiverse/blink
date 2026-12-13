@@ -19,7 +19,7 @@ cargo run --release -- --t=3,9.9 --out=DIR # frames as .ans and .cells
 python3 -I ../cine/tools/preview.py DIR/f00239.cells f00239.png
 ```
 
-So far: shots S01 to S03 (0 to 14.75 s), from the desk to the cursor popping out of the screen.
+So far: shots S01 to S05c (0 to 22 s), from the desk to the cursor popping out of the screen, landing on the keyboard, hopping `hello` and jumping off the laptop.
 
 ## Where things are
 

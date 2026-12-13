@@ -54,6 +54,28 @@ pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
             let (pos, target) = square_on(f, s, 50.0, cols, rows);
             Shot { pos, target, lens: 50.0, fstop: 4.0, focus: target, exposure: 0.2 }
         }
+        "S04_landing" => {
+            // low on the keyboard beside the A key, looking up at the end
+            let ka = k.top_of("A");
+            let u = tl::smooth(tl::inv(14.75, 18.4, tt));
+            let look_up = tl::smooth(tl::inv(17.8, 18.3, tt));
+            let pos = ka + Vec3::new(-0.05, -0.088, 0.020) + Vec3::new(0.008, 0.012, 0.0) * u + hand(tt, 0.0012, 4, 0.6);
+            let target = ka + Vec3::new(0.004, 0.0, 0.010 + 0.035 * look_up);
+            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: set::cursor_centre(tt, f, k), exposure: 0.6 }
+        }
+        "S05_hops" | "S05c_off" => {
+            let c = set::cursor_centre(tt, f, k);
+            let u = tl::smooth(tl::inv(18.4, 22.0, tt));
+            let pos = Vec3::new(0.065, -0.205, 0.862).lerp(Vec3::new(0.075, -0.19, 0.858), u) + hand(tt, 0.0015, 5, 0.6);
+            let target = Vec3::new(-0.03, 0.02, 0.79).lerp(c, 0.3);
+            Shot { pos, target, lens: 35.0, fstop: 5.6, focus: c, exposure: 0.9 }
+        }
+        "S05b_text" => {
+            // restaged: the screen at 1:1 again, so "hello" is typed onto
+            // the viewer's grid in real characters
+            let (pos, target) = square_on(f, 1.0, 50.0, cols, rows);
+            Shot { pos, target, lens: 50.0, fstop: 5.6, focus: target, exposure: 0.2 }
+        }
         _ => {
             // extreme macro on the prompt; pulls back as it pops out, then
             // tilts down after it (as the film)

@@ -23,6 +23,13 @@ pub mod t {
     pub const PRESS2: f32 = 13.35;
     pub const POP: f32 = 14.4;
     pub const LAND: f32 = 14.85;
+    pub const HOP_H: f32 = 18.6;
+    pub const HOP_E: f32 = 19.3;
+    pub const HOP_L1: f32 = 19.95;
+    pub const HOP_L2: f32 = 20.6;
+    pub const HOP_O: f32 = 21.05;
+    pub const HOP_OFF: f32 = 21.75;
+    pub const LAND_DESK: f32 = 22.25;
     pub const DIVE: f32 = 69.2;
     pub const TYPE3: f32 = 73.0;
     pub const ENTER3: f32 = 74.3;
@@ -32,7 +39,18 @@ pub mod t {
 }
 
 /// The shots this port covers so far: (name, start, end).
-pub const SHOTS: &[(&str, f32, f32)] = &[("S01_desk", 0.0, 7.8), ("S02_screen", 7.8, 10.5), ("S03_macro", 10.5, 14.75)];
+pub const SHOTS: &[(&str, f32, f32)] = &[
+    ("S01_desk", 0.0, 7.8),
+    ("S02_screen", 7.8, 10.5),
+    ("S03_macro", 10.5, 14.75),
+    ("S04_landing", 14.75, 18.4),
+    ("S05_hops", 18.4, 20.25),
+    ("S05b_text", 20.25, 21.45),
+    ("S05c_off", 21.45, 22.0),
+];
+
+/// Where this port ends for now.
+pub const END: f32 = 22.0;
 
 pub fn shot_at(tt: f32) -> &'static str {
     SHOTS.iter().find(|s| tt >= s.1 && tt < s.2).map_or(SHOTS[SHOTS.len() - 1].0, |s| s.0)
@@ -89,6 +107,26 @@ fn noise1(x: f32, seed: i64) -> f32 {
     let u = f * f * (3.0 - 2.0 * f);
     (a + (b - a) * u) * 2.0 - 1.0
 }
+pub fn smoother(t: f32) -> f32 {
+    let t = clamp01(t);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// util.track: keyframes eased with `smoother` between them.
+pub fn track<const N: usize>(keys: &[(f32, [f32; N])], tt: f32) -> [f32; N] {
+    if tt <= keys[0].0 {
+        return keys[0].1;
+    }
+    for w in keys.windows(2) {
+        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
+        if tt <= t1 {
+            let u = smoother((tt - t0) / (t1 - t0));
+            return std::array::from_fn(|i| v0[i] + (v1[i] - v0[i]) * u);
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
 pub fn fbm(x: f32, seed: i64) -> f32 {
     let (mut v, mut amp, mut freq, mut tot) = (0.0, 1.0, 1.0, 0.0);
     for o in 0..3 {
@@ -308,4 +346,35 @@ pub fn person(tt: f32) -> ([f32; 3], bool) {
 /// The hallway light: on until the door closes behind the programmer.
 pub fn hallway(tt: f32) -> f32 {
     clamp01(1.0 - smooth(inv(t::DOOR - 0.15, t::DOOR + 0.05, tt)))
+}
+
+/// The hops that type "hello": (start, landing, from key, to key, height).
+pub const HOPS: [(f32, f32, &str, &str, f32); 5] = [
+    (t::HOP_H, 19.0, "A", "H", 0.022),
+    (t::HOP_E, 19.68, "H", "E", 0.02),
+    (t::HOP_L1, 20.35, "E", "L", 0.03),
+    (t::HOP_L2, 20.85, "L", "L", 0.012),
+    (t::HOP_O, 21.3, "L", "O", 0.012),
+];
+
+/// A key the cursor lands on: how far it is pushed down (m) and how much
+/// its backlight glows, from anim.bake's key events.
+pub fn key_press(label: &str, tt: f32) -> (f32, f32) {
+    let mut events = vec![("A", t::LAND)];
+    events.extend(HOPS.iter().map(|h| (h.3, h.1)));
+    const KEYS: [(f32, f32, f32); 5] = [(-0.05, 0.0, 0.0), (0.0, -0.0008, 1.0), (0.18, -0.0006, 1.0), (0.45, 0.0, 0.7), (2.0, 0.0, 0.0)];
+    let mut out = (0.0f32, 0.0f32);
+    for (lab, tl) in events {
+        if lab != label || tt < tl - 0.05 || tt > tl + 2.0 {
+            continue;
+        }
+        let dt = tt - tl;
+        for w in KEYS.windows(2) {
+            if dt >= w[0].0 && dt <= w[1].0 {
+                let u = (dt - w[0].0) / (w[1].0 - w[0].0);
+                out = (lerp(w[0].1, w[1].1, u), lerp(w[0].2, w[1].2, u));
+            }
+        }
+    }
+    out
 }

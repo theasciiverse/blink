@@ -1,8 +1,8 @@
 //! blink, rendered natively for the terminal: the film's opening (S01 to
-//! S03, 0 to 14.75 s) traced live from its own geometry and timeline.
+//! S05c, 0 to 22 s) traced live from its own geometry and timeline.
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
-//!   blink --play [--from=0] [--to=14.75]  play in this terminal; q quits
+//!   blink --play [--from=0] [--to=22]     play in this terminal; q quits
 //!   options: --ss=3 (samples per dot, each way) --cols=100 --rows=30
 //!
 //! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
@@ -88,7 +88,7 @@ fn main() {
         ss: num("ss", 3.0) as usize,
     };
     if a.iter().any(|s| s == "--play") {
-        play(&film, num("from", 0.0), num("to", 14.75)).unwrap();
+        play(&film, num("from", 0.0), num("to", timeline::END)).unwrap();
         return;
     }
     // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T

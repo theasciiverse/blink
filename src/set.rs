@@ -101,8 +101,8 @@ pub struct Keys {
 
 pub fn keys() -> Keys {
     let rows: [(&str, Vec<(&str, f32)>); 6] = [
-        ("fn", { let mut v = vec![("esc", 1.5)]; v.extend((0..12).map(|_| ("F", 1.0))); v.push(("", 1.0)); v }),
-        ("num", { let mut v = vec![("`", 1.0)]; v.extend((0..10).map(|_| ("0", 1.0))); v.extend([("-", 1.0), ("=", 1.0), ("del", 1.5)]); v }),
+        ("fn", { let mut v = vec![("esc", 1.5)]; v.extend(["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"].map(|l| (l, 1.0))); v.push(("", 1.0)); v }),
+        ("num", { let mut v = vec![("`", 1.0)]; v.extend(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(|l| (l, 1.0))); v.extend([("-", 1.0), ("=", 1.0), ("del", 1.5)]); v }),
         ("top", { let mut v = vec![("tab", 1.5)]; v.extend("QWERTYUIOP[]\\".split("").filter(|s| !s.is_empty()).map(|s| (s, 1.0))); v }),
         ("home", { let mut v = vec![("caps", 1.75)]; v.extend("ASDFGHJKL;'".split("").filter(|s| !s.is_empty()).map(|s| (s, 1.0))); v.push(("enter", 1.75)); v }),
         ("bottom", { let mut v = vec![("shift", 2.25)]; v.extend("ZXCVBNM,./".split("").filter(|s| !s.is_empty()).map(|s| (s, 1.0))); v.push(("shift", 2.25)); v }),
@@ -162,8 +162,72 @@ pub fn cursor_state(tt: f32, f: &TermFrame, k: &Keys) -> (bool, Vec3, Mat3, Vec3
         let st = 1.0 + 0.18 * (std::f32::consts::PI * u).sin();
         return (true, p, Mat3::from_quat(q), Vec3::new(1.0 / st.sqrt(), 1.0 / st.sqrt(), st), 0.12);
     }
-    let w8 = tl::wobble(tt - t::LAND, 4.5, 7.0) * 0.28;
-    (true, land_a, orient(yaw_front(-10.0), Vec3::Z), Vec3::new(1.0 + w8 * 0.6, 1.0 + w8 * 0.6, 1.0 - w8), 0.3)
+    // on the keyboard: dazed, looks around, then hops "hello"
+    if tt < t::HOP_OFF {
+        let mut pos = land_a;
+        let mut yaw = -10.0f32;
+        let (mut sx, mut sz) = (1.0f32, 1.0f32);
+        for &(ta, tl_, a, b, hgt) in tl::HOPS.iter() {
+            let (pa, pb) = (k.top_of(a), k.top_of(b));
+            if tt >= tl_ {
+                pos = pb;
+            } else if tt >= ta {
+                let u = tl::inv(ta, tl_, tt);
+                pos = pa.lerp(pb, u) + Vec3::Z * (4.0 * hgt * u * (1.0 - u));
+                let dd = pb - pa;
+                if dd.length() > 1e-4 {
+                    yaw = dd.x.atan2(-dd.y).to_degrees() * 0.35;
+                }
+                let st = 1.0 + 0.25 * (std::f32::consts::PI * u).sin();
+                sx = 1.0 / st.sqrt();
+                sz = st;
+            } else if tt >= ta - 0.1 {
+                let u = tl::inv(ta - 0.1, ta, tt);
+                sx = 1.0 + 0.12 * tl::smooth(u);
+                sz = 1.0 - 0.22 * tl::smooth(u);
+            }
+        }
+        // landing squashes
+        for tl_ in std::iter::once(t::LAND).chain(tl::HOPS.iter().map(|h| h.1)) {
+            let w8 = tl::wobble(tt - tl_, 4.5, 7.0) * 0.28;
+            sz *= 1.0 - w8;
+            sx *= 1.0 + w8 * 0.6;
+        }
+        // dazed wobble after landing, then looking around (lean is attention)
+        let (mut lx, mut ly) = (0.0f32, 0.0f32);
+        if tt < t::HOP_H - 0.1 {
+            let daze = (-(tt - t::LAND) * 1.2).exp() * ((tt - t::LAND) * 9.0).sin() * 0.06 * tl::inv(t::LAND, t::LAND + 0.2, tt);
+            let look = tl::track(
+                &[(15.6, [0.0, 0.0]), (16.1, [-1.0, 0.2]), (16.9, [-1.0, 0.2]), (17.3, [1.0, 0.0]), (17.8, [1.0, 0.0]), (18.1, [0.0, -1.0]), (18.4, [0.0, -1.0]), (18.5, [0.0, 0.0])],
+                tt,
+            );
+            lx = look[0] * 0.22 + daze;
+            yaw = -10.0 + look[0] * 25.0;
+            if 17.95 < tt && tt < 18.5 {
+                lx = 0.0;
+                ly = 0.22; // leans back: looks up at the screen
+            }
+        }
+        let r = orient(yaw_front(yaw), Vec3::Z) * Mat3::from_rotation_y(lx) * Mat3::from_rotation_x(ly);
+        return (true, pos, r, Vec3::new(sx, sx, sz), 0.3);
+    }
+    // off the laptop, onto the desk
+    let p_o = k.top_of("O");
+    let desk1 = Vec3::new(0.19, -0.028, DESK_TOP);
+    let mut pos = desk1;
+    let (mut sx, mut sz) = (1.0f32, 1.0f32);
+    if tt < t::LAND_DESK {
+        let u = tl::inv(t::HOP_OFF, t::LAND_DESK, tt);
+        pos = p_o.lerp(desk1, u) + Vec3::Z * (4.0 * 0.035 * u * (1.0 - u));
+        let st = 1.0 + 0.2 * (std::f32::consts::PI * u).sin();
+        sx = 1.0 / st.sqrt();
+        sz = st;
+    }
+    let w8 = tl::wobble(tt - t::LAND_DESK, 4.5, 7.0) * 0.25;
+    sz *= 1.0 - w8;
+    sx *= 1.0 + w8 * 0.6;
+    let yaw = tl::lerp(-20.0, 90.0, tl::smooth(tl::inv(22.4, 23.3, tt)));
+    (true, pos, orient(yaw_front(yaw), Vec3::Z), Vec3::new(sx, sx, sz), 0.3)
 }
 
 /// The middle of the cursor, for cameras to look at and focus on.
@@ -280,11 +344,11 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     let mut w = World { ambient: Vec3::new(0.0025, 0.0028, 0.0040), sky: Vec3::new(0.02, 0.015, 0.012), ..Default::default() };
 
     // ---------------------------------------------------------------- materials
-    let alu = w.mat(Mat::glossy([0.36, 0.37, 0.39], 0.5, 30.0));
+    let alu = w.mat(Mat::glossy([0.05, 0.05, 0.055], 0.35, 30.0)); // metal in the film: no diffuse colour, only sheen
     let keycap = w.mat(Mat::glossy([0.010, 0.010, 0.011], 0.12, 20.0));
     let well = w.mat(Mat::diffuse([0.02, 0.02, 0.022]));
-    let trackpad = w.mat(Mat::glossy([0.20, 0.205, 0.215], 0.4, 40.0));
-    let bezel = w.mat(Mat::glossy([0.004, 0.004, 0.005], 0.8, 200.0));
+    let trackpad = w.mat(Mat::glossy([0.07, 0.072, 0.076], 0.4, 40.0)); // coated glass: mostly gloss
+    let bezel = w.mat(Mat::glossy([0.004, 0.004, 0.005], 0.2, 200.0));
     let plaster = w.mat(Mat::diffuse([0.30, 0.29, 0.28]));
     let paint = w.mat(Mat::glossy([0.62, 0.62, 0.60], 0.2, 20.0));
     let mug = w.mat(Mat::glossy([0.03, 0.16, 0.15], 0.8, 120.0));
@@ -371,8 +435,46 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     let kb_depth = FN_PITCH + 5.0 * KEY_PITCH;
     let kb_back = POS.y + BASE[1] / 2.0 - 0.026;
     w.add(bx(Vec3::new(POS.x, kb_back - kb_depth / 2.0, top + 0.0001), [14.5 * KEY_PITCH + 0.004, kb_depth + 0.004, 0.0006]), well, tag::SCENE);
-    for (_, cx, cy, cw, cd) in &k.caps {
-        w.add(bx(Vec3::new(*cx, *cy, top + 0.0006 + 0.00055), [*cw, *cd, 0.0011]), keycap, tag::SCENE);
+    let backlight = |g: f32| Vec3::new(1.0, 0.95, 0.88) * 0.9 * g;
+    for (label, cx, cy, cw, cd) in &k.caps {
+        let (dz, glow) = tl::key_press(label, tt);
+        let c = Vec3::new(*cx, *cy, top + 0.0006 + 0.00055 + dz);
+        let single = label.chars().count() == 1;
+        let mat = if single || glow > 0.0 {
+            // the legend, from laptop.py: a centred letter 4.2 mm tall (em),
+            // baseline 0.36 of that below the key's centre; it glows when pressed
+            let ch = label.chars().next().unwrap_or(' ');
+            let font = font.clone();
+            let (kx, ky) = (*cx, *cy);
+            let size = 0.0042f32;
+            let adv = size * 0.6;
+            let base = ky - size * 0.36;
+            let mut m = Mat::glossy([0.010, 0.010, 0.011], 0.12, 20.0);
+            m.tex = Some(Box::new(move |p: Vec3, _, n: Vec3, _| {
+                let cap = Vec3::new(0.010, 0.010, 0.011);
+                if !single || n.z < 0.5 {
+                    return Surf { albedo: cap, emit: Vec3::ZERO, glyph: 0, tag: None };
+                }
+                let hcell = 2.0 * adv;
+                let u = (p.x - (kx - adv / 2.0)) / adv;
+                let v = (base + 0.8 * hcell - p.y) / hcell;
+                let cov = if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) { font.cov(ch, u, v) } else { 0.0 };
+                Surf {
+                    albedo: cap.lerp(Vec3::new(0.32, 0.33, 0.34), cov),
+                    emit: Vec3::new(1.0, 0.96, 0.90) * 6.0 * glow * cov,
+                    glyph: 0,
+                    tag: None,
+                }
+            }));
+            w.mat(m)
+        } else {
+            keycap
+        };
+        w.add(bx(c, [*cw, *cd, 0.0011]), mat, tag::SCENE);
+        if glow > 0.0 {
+            let ring = w.mat(Mat::emissive(backlight(glow).into()));
+            w.add_unshadowed(bx(Vec3::new(*cx, *cy, top + 0.00045), [*cw + 0.0006, *cd + 0.0006, 0.0003]), ring, tag::SCENE);
+        }
     }
     let tp_y = POS.y - BASE[1] / 2.0 + 0.010 + 0.035;
     w.add(bx(Vec3::new(POS.x, tp_y, top + 0.0001), [0.120, 0.070, 0.0004]), trackpad, tag::SCENE);
@@ -408,30 +510,30 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
             Surf { albedo: Vec3::ZERO, emit: c * 0.8, glyph: 0, tag: None }
         }));
         let hero = w.mat(hm);
-        w.add_unshadowed(Shape::Box { c, r: cr, h: half }, hero, tag::HERO);
-        w.lights.push(Light { shape: LightShape::Sphere { c, rad: 0.003 }, power: Vec3::new(0.80, 1.0, 0.92) * light });
+        let rad = (0.0016 * cs.min_element()).min(half.min_element() * 0.95);
+        w.add_unshadowed(Shape::RoundBox { c, r: cr, h: half, rad }, hero, tag::HERO);
+        w.lights.push(Light { spec: 1.0, shape: LightShape::Sphere { c, rad: 0.003 }, power: Vec3::new(0.80, 1.0, 0.92) * light * 0.25 }); // Blender W carry about 1/pi more than plain radiometric falloff
     }
 
     // ---------------------------------------------------------------- lights
     // the terminal's own light on the keyboard and the programmer
-    w.lights.push(Light {
-        shape: LightShape::Rect { c: f.world(0.0, 0.0, 0.004), ex: f.ex * (SCREEN_W / 2.0), ey: f.ey * (SCREEN_H / 2.0), n: f.ez },
+    w.lights.push(Light { shape: LightShape::Rect { c: f.world(0.0, 0.0, 0.004), ex: f.ex * (SCREEN_W / 2.0), ey: f.ey * (SCREEN_H / 2.0), n: f.ez },
         power: Vec3::new(0.70, 0.78, 1.0) * 0.9,
+        // a fill for the dim screen: it lights, but a real reflection of the screen is dark
+        spec: 0.0,
     });
     // cool city light through the window
-    w.lights.push(Light { shape: LightShape::Rect { c: Vec3::new(0.0, 0.40, 1.45), ex: Vec3::new(0.5, 0.0, 0.0), ey: Vec3::new(0.0, 0.0, 0.5), n: Vec3::NEG_Y }, power: Vec3::new(0.55, 0.65, 1.0) * 6.0 });
+    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, 0.40, 1.45), ex: Vec3::new(0.5, 0.0, 0.0), ey: Vec3::new(0.0, 0.0, 0.5), n: Vec3::NEG_Y }, power: Vec3::new(0.55, 0.65, 1.0) * 6.0 });
     // the fairy lights' warm glow on the wall and desk
-    w.lights.push(Light {
-        shape: LightShape::Rect { c: Vec3::new(0.0, WALL_Y - 0.05, WIN[3] + 0.02), ex: Vec3::new(0.6, 0.0, 0.0), ey: Vec3::new(0.0, 0.03, 0.0), n: Vec3::new(0.0, -0.5, -0.85).normalize() },
+    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, WALL_Y - 0.05, WIN[3] + 0.02), ex: Vec3::new(0.6, 0.0, 0.0), ey: Vec3::new(0.0, 0.03, 0.0), n: Vec3::new(0.0, -0.5, -0.85).normalize() },
         power: Vec3::new(1.0, 0.55, 0.25) * 2.2,
     });
     // a dim fill so the room is not pure black
-    w.lights.push(Light { shape: LightShape::Rect { c: Vec3::new(0.0, -1.5, 2.9), ex: Vec3::new(1.0, 0.0, 0.0), ey: Vec3::new(0.0, 1.0, 0.0), n: Vec3::NEG_Z }, power: Vec3::new(0.7, 0.75, 1.0) * 0.5 });
+    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, -1.5, 2.9), ex: Vec3::new(1.0, 0.0, 0.0), ey: Vec3::new(0.0, 1.0, 0.0), n: Vec3::NEG_Z }, power: Vec3::new(0.7, 0.75, 1.0) * 0.5 });
     // the hallway, through the door, until it closes
     let hall = tl::hallway(tt);
     if hall > 0.0 {
-        w.lights.push(Light {
-            shape: LightShape::Rect { c: Vec3::new(-1.62, -1.6, 1.05), ex: Vec3::new(0.0, 0.0, 1.0), ey: Vec3::new(0.025, 0.054, 0.0), n: Vec3::new(0.906, -0.423, 0.0) },
+        w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(-1.62, -1.6, 1.05), ex: Vec3::new(0.0, 0.0, 1.0), ey: Vec3::new(0.025, 0.054, 0.0), n: Vec3::new(0.906, -0.423, 0.0) },
             power: Vec3::new(1.0, 0.62, 0.32) * 22.0 * hall,
         });
     }
