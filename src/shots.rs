@@ -1,0 +1,69 @@
+//! One camera per shot, from the film's `scene/shots.py`: position, target,
+//! lens (mm on a 36 mm sensor), f-stop, the point in focus, and exposure in
+//! stops. S01 and S02 are restaged for the terminal (DESIGN.md): square on
+//! to the laptop, so its screen is a rectangle of cells, and S02's push ends
+//! with the laptop's terminal on our grid at exactly 1:1.
+
+use crate::set::{self, cell_local, cell_world, Keys, TermFrame, CHAR_W, LINE_H};
+use crate::timeline::{self as tl, t, HOME};
+use glam::Vec3;
+
+pub struct Shot {
+    pub pos: Vec3,
+    pub target: Vec3,
+    pub lens: f32,
+    pub fstop: f32,
+    pub focus: Vec3,
+    pub exposure: f32,
+}
+
+fn hand(tt: f32, amp: f32, seed: i64, freq: f32) -> Vec3 {
+    Vec3::new(tl::fbm(tt * freq, seed) * amp, tl::fbm(tt * freq, seed + 5) * amp, tl::fbm(tt * freq, seed + 9) * amp * 0.6)
+}
+
+/// Where the laptop's terminal sits on our grid at 1:1: its column 0 on our
+/// column 10, its row 0 on our row 3.
+pub const ALIGN: (f32, f32) = (10.0, 3.0);
+
+/// The camera square on to the screen, `cols` of our columns showing as
+/// many laptop columns times `scale`, aimed so that at scale 1 the grids meet.
+fn square_on(f: &TermFrame, scale: f32, lens: f32, cols: f32, rows: f32) -> (Vec3, Vec3) {
+    let (x0, y0) = cell_local(0.0, 0.0);
+    let cx = x0 + (cols / 2.0 - (ALIGN.0 + 0.5)) * CHAR_W;
+    let cy = y0 - (rows / 2.0 - (ALIGN.1 + 0.5)) * LINE_H;
+    let c = f.world(cx, cy, 0.0);
+    let width = cols * CHAR_W / scale;
+    let d = width / 2.0 / (18.0 / lens);
+    (c + f.ez * d, c)
+}
+
+pub fn camera(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
+    let hc = cell_world(f, HOME.0 as f32, HOME.1 as f32, 0.0);
+    let sc = f.world(0.0, 0.0, 0.0);
+    let n = f.ez;
+    match tl::shot_at(tt) {
+        "S01_desk" => {
+            // over the programmer's shoulder, square on to the laptop
+            let u = tl::smooth(tl::inv(0.0, 7.8, tt));
+            let pos = sc + n * tl::lerp(1.45, 1.28, u) + Vec3::new(0.30, 0.0, 0.0) + hand(tt, 0.004, 1, 0.6);
+            Shot { pos, target: pos - n, lens: 35.0, fstop: 2.0, focus: sc, exposure: 0.6 }
+        }
+        "S02_screen" => {
+            // the push in: from texture to real characters, landing on 1:1
+            let s = tl::lerp(0.55, 1.0, tl::smooth(tl::inv(7.8, 9.7, tt)));
+            let (pos, target) = square_on(f, s, 50.0, cols, rows);
+            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: target, exposure: 0.2 }
+        }
+        _ => {
+            // extreme macro on the prompt; pulls back as it pops out, then
+            // tilts down after it (as the film)
+            let mut d = tl::lerp(0.042, 0.050, tl::smooth(tl::inv(10.5, 14.3, tt)));
+            d += 0.05 * tl::smooth(tl::inv(t::POP - 0.05, t::POP + 0.25, tt));
+            let cc = set::cursor_centre(tt, f, k);
+            let tgt = if tt > t::POP { hc.lerp(cc, tl::smooth(tl::inv(t::POP, 14.75, tt))) } else { hc };
+            let pos = hc + n * d + Vec3::new(0.0, 0.0, 0.004) - Vec3::new(0.0, 0.0, 0.03) * tl::smooth(tl::inv(14.5, 14.75, tt)) + hand(tt, 0.0004, 3, 1.0);
+            let focus = if tt < t::POP { hc } else { cc };
+            Shot { pos, target: tgt, lens: 100.0, fstop: 9.0, focus, exposure: -0.3 }
+        }
+    }
+}

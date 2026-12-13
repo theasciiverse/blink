@@ -1,0 +1,14 @@
+[package]
+name = "blink"
+version = "0.1.0"
+edition = "2021"
+description = "blink for the terminal: Apoorv Darshan's short film, rendered natively in character cells for Asciiverse cinema."
+license = "MIT"
+
+[dependencies]
+cine = { path = "../cine" }
+glam = "0.30"
+crossterm = "0.29"
+
+[profile.release]
+opt-level = 3

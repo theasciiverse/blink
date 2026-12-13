@@ -1,0 +1,163 @@
+//! blink, rendered natively for the terminal: the film's opening (S01 to
+//! S03, 0 to 14.75 s) traced live from its own geometry and timeline.
+//!
+//!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
+//!   blink --play [--from=0] [--to=14.75]  play in this terminal; q quits
+//!   options: --ss=3 (samples per dot, each way) --cols=100 --rows=30
+//!
+//! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
+
+mod set;
+mod shots;
+mod timeline;
+
+use cine::focus::{focus, Lens};
+use cine::font::{Atlas, JETBRAINS_MONO};
+use cine::resolve::{resolve, Base, Cell, Level, Style};
+use cine::trace::{render, Camera};
+use std::io::Write;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Brightness of the whole film, on top of each shot's own exposure.
+const BASE_EXPOSURE: f32 = 2.0;
+
+struct Film {
+    frame: set::TermFrame,
+    keys: set::Keys,
+    term: Arc<timeline::Term>,
+    font: Arc<Atlas>,
+    cols: usize,
+    rows: usize,
+    ss: usize,
+}
+
+impl Film {
+    fn frame_at(&self, tt: f32) -> (Vec<Cell>, Vec<Level>, String) {
+        let (dw, dh) = (self.cols * 2, self.rows * 4);
+        let shot = shots::camera(tt, &self.frame, &self.keys, self.cols as f32, self.rows as f32);
+        let cam = Camera::look(shot.pos, shot.target, shot.lens);
+        let world = set::world(tt, &self.frame, &self.keys, &self.term, &self.font);
+        let scene = render(&world, &cam, dw, dh, self.ss);
+
+        // depth of field from the shot's own lens: the circle of confusion
+        // of something infinitely far, in dots
+        let focus_d = (shot.focus - shot.pos).dot(cam.fwd).max(0.003);
+        let lens_radius = shot.lens / 1000.0 / (2.0 * shot.fstop);
+        let aperture = lens_radius / focus_d * dw as f32 / (2.0 * cam.tan_half());
+        let lens = Lens { focus: focus_d, aperture, max_coc: 12.0, glow_radius: 2.0, glow_threshold: 1.2 };
+        let (dots, dw, dh) = focus(&scene, &lens);
+
+        // does the laptop's text meet our grid at 1:1 in this frame?
+        let aspect = dw as f32 / dh as f32;
+        let a = cam.project(set::cell_world(&self.frame, 39.0, 6.0, 0.0), aspect);
+        let b = cam.project(set::cell_world(&self.frame, 40.0, 6.0, 0.0), aspect);
+        let scale = match (a, b) {
+            (Some(a), Some(b)) => ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt() * self.cols as f32,
+            _ => 0.0,
+        };
+        let square = cam.fwd.dot(-self.frame.ez) > 0.9995;
+        let text = square && (scale - 1.0).abs() < 0.005;
+
+        let st = Style {
+            base: Base::Octant,
+            exposure: BASE_EXPOSURE * 2f32.powf(shot.exposure),
+            sharp_below: 1.0,
+            flat_above: 3.0,
+            edge: 28.0,
+            glint: 4.0,
+            text,
+        };
+        let (cells, levels) = resolve(&dots, dw, dh, &st);
+        let note = format!("t {tt:.2} {} text-scale {scale:.3}{}", timeline::shot_at(tt), if text { " TEXT" } else { "" });
+        (cells, levels, note)
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let opt = |k: &str| a.iter().find_map(|s| s.strip_prefix(&format!("--{k}="))).map(|s| s.to_string());
+    let num = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
+    let film = Film {
+        frame: set::TermFrame::new(),
+        keys: set::keys(),
+        term: Arc::new(timeline::Term::new()),
+        font: Arc::new(Atlas::new(JETBRAINS_MONO, 64, 128, 0.8)),
+        cols: num("cols", 100.0) as usize,
+        rows: num("rows", 30.0) as usize,
+        ss: num("ss", 3.0) as usize,
+    };
+    if a.iter().any(|s| s == "--play") {
+        play(&film, num("from", 0.0), num("to", 14.75)).unwrap();
+        return;
+    }
+    // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T
+    if let Some(pr) = opt("probe") {
+        let v: Vec<f32> = pr.split(',').map(|s| s.parse().unwrap()).collect();
+        let shot = shots::camera(v[0], &film.frame, &film.keys, film.cols as f32, film.rows as f32);
+        let cam = Camera::look(shot.pos, shot.target, shot.lens);
+        let world = set::world(v[0], &film.frame, &film.keys, &film.term, &film.font);
+        let d = cam.ray(v[1], v[2], (film.cols * 2) as f32 / (film.rows * 4) as f32);
+        match world.trace(cam.pos, d) {
+            Some(h) => {
+                let (rgb, spec, emit, _, tag, glyph) = world.shade(cam.pos, d, [0.5, 0.5]);
+                println!("obj {} mat {} tag {tag} t {:.4} rgb {rgb:?} spec {spec:?} emit {emit:?} glyph {glyph}", h.obj, world.objs[h.obj].mat, h.t);
+            }
+            None => println!("nothing"),
+        }
+        return;
+    }
+    let out = opt("out").unwrap_or_else(|| ".".into());
+    std::fs::create_dir_all(&out).unwrap();
+    let times: Vec<f32> = opt("t").unwrap_or_else(|| "3.0".into()).split(',').map(|s| s.parse().unwrap()).collect();
+    for tt in times {
+        let t0 = Instant::now();
+        let (cells, levels, note) = film.frame_at(tt);
+        let f = 1 + (tt * timeline::FPS).round() as usize;
+        let stem = format!("{out}/f{f:05}");
+        std::fs::write(format!("{stem}.ans"), cine::out::ansi(&cells, film.cols)).unwrap();
+        std::fs::write(format!("{stem}.cells"), cine::out::cells(&cells, &levels, film.cols, film.rows, [0, 0, 0])).unwrap();
+        let mut count = std::collections::BTreeMap::new();
+        for l in &levels {
+            *count.entry(format!("{l:?}")).or_insert(0) += 1;
+        }
+        eprintln!("{stem}: {note}, {:.0} ms, {count:?}", t0.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
+fn play(film: &Film, from: f32, to: f32) -> std::io::Result<()> {
+    use crossterm::{cursor, event, execute, terminal};
+    let mut out = std::io::stdout();
+    terminal::enable_raw_mode()?;
+    execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+    let start = Instant::now();
+    let mut frames = 0u32;
+    let result = (|| -> std::io::Result<()> {
+        loop {
+            let tt = from + start.elapsed().as_secs_f32();
+            if tt > to {
+                break;
+            }
+            let (cells, _, _) = film.frame_at(tt);
+            let mut s = String::from("\x1b[?2026h\x1b[H");
+            s.push_str(&cine::out::ansi(&cells, film.cols).replace('\n', "\r\n"));
+            s.push_str("\x1b[?2026l");
+            out.write_all(s.as_bytes())?;
+            out.flush()?;
+            frames += 1;
+            while event::poll(Duration::from_millis(0))? {
+                if let event::Event::Key(k) = event::read()? {
+                    if matches!(k.code, event::KeyCode::Char('q') | event::KeyCode::Esc) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    execute!(out, cursor::Show, terminal::LeaveAlternateScreen)?;
+    terminal::disable_raw_mode()?;
+    let secs = start.elapsed().as_secs_f32();
+    eprintln!("{frames} frames in {secs:.1} s ({:.1} fps)", frames as f32 / secs);
+    result
+}

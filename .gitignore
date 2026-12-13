@@ -1,0 +1,18 @@
+/target
+/lab/blit/target
+# the original film's repository, checked out beside us for reference
+/compilm/
+# lab output: renders, passes, previews, videos
+/lab/out/
+/lab/frames/
+/lab/passes/
+/lab/cine/
+/lab/native/
+/lab/native-seq/
+*.png
+*.jpg
+*.exr
+*.mp4
+*.ans
+*.cells
+*.log

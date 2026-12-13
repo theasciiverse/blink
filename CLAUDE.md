@@ -1,0 +1,15 @@
+# blink (Asciiverse cinema)
+
+Apoorv Darshan's Compilm short *blink* (MIT), re-rendered natively for the terminal. Private repo
+theasciiverse/blink. The renderer is `../cine` (not in this repo; path dependency); its `DESIGN.md` holds the
+design, the decisions and what each take taught. Update that, not this file, with renderer lessons.
+
+- `compilm/` is the original repository (github.com/apoorvdarshan/compilm), ignored here; the film is in
+  `compilm/films/blink/scene/` (`anim.py` timeline, `shots.py` cameras, `laptop.py`, `room.py`, `materials.py`)
+- Ports keep Blender's coordinates and the film's names and numbers, so a value can be checked against the source;
+  deliberate restaging is marked as such in the code
+- Run: `cargo run --release -- --play`; frames with `--t=...,... --out=DIR`, previews with
+  `../cine/tools/preview.py`; `--probe=T,X,Y` says what a ray hits
+- Lab output (renders, passes, videos) stays out of git; scripts go in
+- The opening on the viewer's real terminal (typed session, then the wave, then the film) is designed in
+  `../cine/DESIGN.md`, not built yet
