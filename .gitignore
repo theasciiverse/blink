@@ -23,3 +23,6 @@
 *.wav
 *.mp3
 __pycache__/
+
+# release archives (release.sh)
+/dist/

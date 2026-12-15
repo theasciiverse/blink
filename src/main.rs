@@ -4,7 +4,7 @@
 //! the cut's, in seconds.
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
-//!   blink --play [--from=0] [--to=END]    play in this terminal, at its size
+//!   blink [--play] [--from=0] [--to=END]  play in this terminal, at its size
 //!                                         as it changes; q quits. Until the
 //!                                         pull back, the session is plain
 //!                                         characters on the terminal's own
@@ -116,7 +116,11 @@ impl Film {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
+    let mut a: Vec<String> = std::env::args().collect();
+    // `blink` plays the film, unless asked for frames or a probe
+    if !a.iter().any(|s| ["--t=", "--out=", "--probe="].iter().any(|p| s.starts_with(p))) {
+        a.push("--play".into());
+    }
     let opt = |k: &str| a.iter().find_map(|s| s.strip_prefix(&format!("--{k}="))).map(|s| s.to_string());
     let num = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
     if let Some(path) = opt("mix") {

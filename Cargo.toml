@@ -1,6 +1,6 @@
 [package]
 name = "blink"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "blink for the terminal: Apoorv Darshan's short film, rendered natively in character cells for Asciiverse cinema."
 license = "MIT"

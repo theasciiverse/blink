@@ -14,7 +14,7 @@ meets the viewer's grid at 1:1 as real characters; the design is in `../cine/DES
 Needs `../cine` beside this folder: the renderer, private repo theasciiverse/cine, a path dependency.
 
 ```sh
-cargo run --release -- --play              # play the film in this terminal, with sound; q quits
+cargo run --release                        # play the film in this terminal, with sound; q quits (also --play)
 cargo run --release -- --play --mute       # without sound
 cargo run --release -- --mix=mix.wav       # the soundtrack alone, as it plays
 cargo run --release -- --t=3,9.9 --out=DIR # frames as .ans and .cells
