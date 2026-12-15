@@ -46,3 +46,4 @@ birds_dawn 1  # auto; onset 0.00 s, tail -34 dB
 screen_dive 1  # auto; onset 0.00 s, tail -46 dB
 rain_room 1  # auto; onset 0.00 s, tail -56 dB
 city_ambience 1  # auto; onset 0.01 s, tail -78 dB
+score score-sa3-3  # chosen by Claude, not by ear: the most even, gentle take, to sit under the effects; ridden towards the plan

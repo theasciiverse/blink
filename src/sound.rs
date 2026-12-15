@@ -168,6 +168,36 @@ const LOOP_XFADE: f64 = 1.0;
 /// -1 dBFS, room left for a score. Measured on the render (`--mix`).
 const MASTER_DB: f32 = 3.0;
 
+/// The score: one piece across the cut (sound/score.py: Stable Audio 3
+/// Small Music, in the film's sections, ridden towards their loudness, at
+/// -16 LUFS like the effects).
+const SCORE: &[u8] = include_bytes!("../sound/score.ogg");
+
+/// The score sits well under the effects (David: the effects are to be
+/// heard clearly): measured, the score alone is about 12 dB under the
+/// effects alone (-31.6 against -19.6 LUFS, ducking included), stepping
+/// 6 dB further aside under each sharp effect.
+const SCORE_DB: f32 = -13.0;
+
+/// Under an effect the score steps aside by up to this much, following the
+/// effects' peaks: not at all below DUCK_FROM (the rain and the city peak
+/// around -27 dB, so the beds leave it be), fully from DUCK_FULL (the
+/// chirps, clicks and dings peak at -5 to 0 dB).
+const DUCK_DB: f32 = 6.0;
+const DUCK_FROM: f32 = -22.0;
+const DUCK_FULL: f32 = -10.0;
+/// The duck's envelope: per 10 ms, rising in 20 ms, falling in 400 ms.
+const DUCK_STEP: f64 = 0.01;
+
+/// mix.py's own moves on the score, in film time: it halves as the
+/// programmer comes back (over 1.2 s from 68.6), and blooms again for
+/// world/ (over 1.6 s from 73.2).
+fn score_move(cut: f64) -> f32 {
+    let (a, b) = (timeline::cut_of(68.6) as f64, timeline::cut_of(73.2) as f64);
+    let ramp = |t: f64, d: f64| ((cut - t) / d).clamp(0.0, 1.0) as f32;
+    1.0 - 0.5 * ramp(a, 1.2) + 0.5 * ramp(b, 1.6)
+}
+
 /// The rate the sounds are stored at.
 pub const RATE: u32 = 48000;
 
@@ -199,6 +229,9 @@ struct Event {
 pub struct Mixer {
     clips: Vec<Clip>,
     events: Vec<Event>,
+    score: Clip,
+    /// the score's duck, as a gain per DUCK_STEP of cut time
+    duck: Vec<f32>,
 }
 
 fn decode(bytes: &[u8]) -> Clip {
@@ -237,11 +270,62 @@ impl Mixer {
                 events.push(Event { start, clip, gain, window, looped });
             }
         }
-        Mixer { clips, events }
+        let mut m = Mixer { clips, events, score: decode(SCORE), duck: Vec::new() };
+        m.duck = m.duck_envelope();
+        m
     }
 
-    /// Stereo frames at `rate` for cut time `t0` on, written into `out`.
+    /// How far the score steps aside, per DUCK_STEP: the effects alone,
+    /// rendered once at a low rate, through a peak follower.
+    fn duck_envelope(&self) -> Vec<f32> {
+        let rate = 4800;
+        let end = timeline::end() as f64 + 1.0;
+        let mut fx = vec![0f32; 2 * (end * rate as f64) as usize];
+        self.render_fx(0.0, rate, &mut fx);
+        let per = (DUCK_STEP * rate as f64) as usize;
+        let (up, down) = ((-DUCK_STEP / 0.02).exp() as f32, (-DUCK_STEP / 0.4).exp() as f32);
+        let mut env = 0f32;
+        fx.chunks(2 * per)
+            .map(|c| {
+                let peak = c.iter().fold(0f32, |a, x| a.max(x.abs()));
+                let k = if peak > env { up } else { down };
+                env = peak + (env - peak) * k;
+                let db = 20.0 * (env + 1e-9).log10();
+                10f32.powf(-DUCK_DB * ((db - DUCK_FROM) / (DUCK_FULL - DUCK_FROM)).clamp(0.0, 1.0) / 20.0)
+            })
+            .collect()
+    }
+
+    fn duck_at(&self, t: f64) -> f32 {
+        let x = (t / DUCK_STEP).max(0.0);
+        let i = x.floor() as usize;
+        match (self.duck.get(i), self.duck.get(i + 1)) {
+            (Some(a), Some(b)) => a + (b - a) * (x - i as f64) as f32,
+            (Some(a), None) => *a,
+            _ => 1.0,
+        }
+    }
+
+    /// Stereo frames at `rate` for cut time `t0` on, written into `out`:
+    /// the effects, the score under them, rounded off at the top.
     pub fn render(&self, t0: f64, rate: u32, out: &mut [f32]) {
+        self.render_fx(t0, rate, out);
+        let dt = 1.0 / rate as f64;
+        let base = 10f32.powf((SCORE_DB + MASTER_DB) / 20.0);
+        for i in 0..out.len() / 2 {
+            let t = t0 + i as f64 * dt;
+            let v = sample(&self.score, t * RATE as f64);
+            let g = base * score_move(t) * self.duck_at(t);
+            out[2 * i] += v[0] * g;
+            out[2 * i + 1] += v[1] * g;
+        }
+        for x in out.iter_mut() {
+            *x = soft_clip(*x);
+        }
+    }
+
+    /// The effects alone, unclipped.
+    fn render_fx(&self, t0: f64, rate: u32, out: &mut [f32]) {
         out.fill(0.0);
         let n = out.len() / 2;
         let dt = 1.0 / rate as f64;
@@ -288,9 +372,6 @@ impl Mixer {
                 out[2 * i] += v[0] * g;
                 out[2 * i + 1] += v[1] * g;
             }
-        }
-        for x in out.iter_mut() {
-            *x = soft_clip(*x);
         }
     }
 
@@ -407,5 +488,17 @@ mod tests {
         let mut buf = vec![0f32; 2 * RATE as usize];
         m.render(1.0, RATE, &mut buf);
         assert!(buf.iter().any(|x| x.abs() > 1e-4), "the opening's typing is heard");
+    }
+}
+
+#[cfg(test)]
+mod duck_probe {
+    #[test]
+    #[ignore]
+    fn print_duck() {
+        let m = super::Mixer::new();
+        for (n, t) in [("quiet room", 12.0), ("chirp_curious", 27.95), ("mug_ding", 43.05), ("chirp_alarm", 78.55), ("rain only", 23.0), ("flight", 70.0)] {
+            println!("{n:14} {t:6.2}: duck {:+.1} dB", 20.0 * m.duck_at(t).log10());
+        }
     }
 }

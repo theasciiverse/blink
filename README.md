@@ -21,7 +21,7 @@ cargo run --release -- --t=3,9.9 --out=DIR # frames as .ans and .cells
 python3 -I ../cine/tools/preview.py DIR/f00239.cells f00239.png
 ```
 
-So far: the whole film, 0 to 84 s, with its sound effects (no score yet), opening on your own terminal as the programmer pushes and watches the build start, then the cursor's night: out of the screen, across the keyboard and the desk, up the screen, out under the window and over the city to dawn, home again before the programmer comes back, the title, and a last line from Asciiverse.
+So far: the whole film, 0 to 84 s, with its sound: the effects and a score, opening on your own terminal as the programmer pushes and watches the build start, then the cursor's night: out of the screen, across the keyboard and the desk, up the screen, out under the window and over the city to dawn, home again before the programmer comes back, the title, and a last line from Asciiverse.
 
 ## Where things are
 
@@ -36,7 +36,7 @@ So far: the whole film, 0 to 84 s, with its sound effects (no score yet), openin
 | `src/opening.rs` | The opening's plain characters on the viewer's own background |
 | `src/textures.wgsl` | The textures again, for the graphics card |
 | `src/sound.rs` | The film's cue sheet and mix levels (`audio/cues.json`, `audio/mix.py`), and the mixer that plays them live |
-| `sound/` | Making the sounds: `gen.py` generates takes, `pick.py` chooses, trims and levels them into `fx/`; `picks.txt` records which take, to choose by ear |
+| `sound/` | Making the sounds: `gen.py` generates takes, `pick.py` chooses, trims and levels them into `fx/`, `score.py` makes the score in the film's sections; `picks.txt` records which take, to choose by ear |
 | `src/main.rs` | Frames to files, live play, `--probe` for what a ray hits |
 | `lab/` | The first experiments: the finished film through six blitters (`blit/`), Blender render passes for the resolver |
 
@@ -50,6 +50,7 @@ So far: the whole film, 0 to 84 s, with its sound effects (no score yet), openin
 dimensions, colours and cameras; `src/sound.rs` its cue sheet and mix levels, and `sound/gen.py` its sound prompts;
 its copyright notice is in `LICENSE`.
 
-The sound effects were generated for this version on our own machine with Stable Audio 3 Small SFX by Stability AI
+The sound effects and the score were generated for this version on our own machine with Stable Audio 3 Small SFX and
+Small Music by Stability AI
 (Stability AI Community License; the outputs are ours). Playback uses the cpal and lewton crates (Apache-2.0 and
 MIT/Apache-2.0).

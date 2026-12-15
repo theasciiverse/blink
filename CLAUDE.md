@@ -20,7 +20,9 @@ design, the decisions and what each take taught. Update that, not this file, wit
 - Sound: the film's cue sheet and mix levels are in `src/sound.rs`, played live from the cut's clock (`--mute` to
   silence, `--mix=FILE.wav` renders the soundtrack). Effects are made locally with Stable Audio 3 through ComfyUI
   (`sound/gen.py`, takes in `lab/sound/`), chosen, trimmed and levelled into `sound/fx/*.ogg` by `sound/pick.py`;
-  `sound/picks.txt` says which take, and is where a take is chosen by ear. No score yet
+  `sound/picks.txt` says which take, and is where a take is chosen by ear. The score (`sound/score.py`, Stable Audio 3
+  Small Music) follows the film's sections on the cut's clock, ridden towards their loudness; it sits 12 dB under the
+  effects (David wants them heard clearly) and ducks 6 dB under each sharp effect
 - The cut departs from the film: it opens on the viewer's real terminal (`src/opening.rs`), pulls back to the
   screen on black, lights the room, and holds on the build's output. Film time and the cut's time are mapped in
   `src/timeline.rs` (`INSERTS`, `film`, `cut_of`); `--t`, `--from` and `--to` are the cut's. Designed in

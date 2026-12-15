@@ -111,6 +111,9 @@ def main():
         note = 'chosen by ear' if name in picks else f'auto; onset {m["onset"]:.2f} s, tail {m["tail"]:.0f} dB'
         lines.append(f'{name} {take}  # {note}')
         print(f'{name:16s} take {take}  onset {m["onset"]:.2f}  tail {m["tail"]:5.1f}  gain {gain:+5.1f} dB  {d:5.2f} s')
+    # the score's line belongs to score.py: keep it
+    if os.path.exists(PICKS):
+        lines += [ln.rstrip('\n') for ln in open(PICKS) if ln.startswith('score ')]
     with open(PICKS, 'w') as f:
         f.write('# take of each effect in sound/fx (python3 -I sound/pick.py); to choose by ear, change the number\n'
                 '# and delete the line\'s "auto" note\n')
