@@ -9,7 +9,9 @@
 //!                                         pull back, the session is plain
 //!                                         characters on the terminal's own
 //!                                         background (opening.rs);
-//!                                         --no-opening renders it instead
+//!                                         --no-opening renders it instead;
+//!                                         with sound (sound.rs) unless --mute
+//!   blink --mix=FILE.wav [--from] [--to]  the soundtrack alone, as played
 //!   options: --ss=3 (samples per dot, each way; when playing, 2 on big
 //!   terminals) --cols=100 --rows=30 (when playing, a fixed size instead)
 //!   --cpu (trace on the CPU, not the graphics card) --tol=0.1 (adaptive
@@ -22,6 +24,7 @@ mod city;
 mod opening;
 mod set;
 mod shots;
+mod sound;
 mod timeline;
 mod title;
 
@@ -116,6 +119,10 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let opt = |k: &str| a.iter().find_map(|s| s.strip_prefix(&format!("--{k}="))).map(|s| s.to_string());
     let num = |k: &str, d: f32| opt(k).map_or(d, |s| s.parse().unwrap());
+    if let Some(path) = opt("mix") {
+        sound::Mixer::new().write_wav(&path, num("from", 0.0), num("to", timeline::end())).unwrap();
+        return;
+    }
     let mut film = Film {
         frame: set::TermFrame::new(),
         keys: set::keys(),
@@ -140,7 +147,8 @@ fn main() {
         // the terminal's own size, unless asked for another
         let fixed = opt("cols").is_some() || opt("rows").is_some();
         let with_opening = !a.iter().any(|s| s == "--no-opening");
-        play(&mut film, fixed, opt("ss").is_none(), with_opening, num("from", 0.0), num("to", timeline::end())).unwrap();
+        let mixer = (!a.iter().any(|s| s == "--mute")).then(|| Arc::new(sound::Mixer::new()));
+        play(&mut film, fixed, opt("ss").is_none(), with_opening, mixer, num("from", 0.0), num("to", timeline::end())).unwrap();
         return;
     }
     // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T
@@ -185,7 +193,7 @@ fn auto_ss(cols: usize, rows: usize) -> usize {
 
 /// Plays from `from` to `to` in real time, following the terminal's size as
 /// it changes unless `fixed`.
-fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: f32, to: f32) -> std::io::Result<()> {
+fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, mixer: Option<Arc<sound::Mixer>>, from: f32, to: f32) -> std::io::Result<()> {
     use crossterm::{cursor, event, execute, terminal};
     let mut out = std::io::stdout();
     terminal::enable_raw_mode()?;
@@ -197,6 +205,8 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
     let mut screen: Option<(usize, usize, [u8; 3])> = None;
     let mut target: Option<(usize, usize, Vec<Cell>)> = None;
     let tl_fade = |s: f32| timeline::smooth(timeline::inv(timeline::cut::ZOOM0 - opening::BG_FADE, timeline::cut::ZOOM0, s));
+    // the sound counts its own frames from here, as the picture counts time
+    let _sound = mixer.and_then(|m| sound::start(m, from));
     let start = Instant::now();
     let mut frames = 0u32;
     let (mut render_t, mut write_t, mut bytes) = (0f64, 0f64, 0usize);

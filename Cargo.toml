@@ -9,6 +9,8 @@ license = "MIT"
 cine = { path = "../cine" }
 glam = "0.30"
 crossterm = "0.29"
+cpal = "0.15"
+lewton = "0.10"
 
 [profile.release]
 opt-level = 3

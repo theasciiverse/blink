@@ -21,14 +21,56 @@ OUT = os.path.join(HERE, '..', 'lab', 'sound')
 
 VOICE = 'a tiny cute robot creature, clean close-up sound, no music, no background noise'
 
-# name: (prompt, seconds)
+# name: (prompt, cue seconds, prompt influence, loop): Apoorv's list as he wrote
+# it (ElevenLabs' prompt influence and loop flag are unused here). Each is
+# generated a little longer than its cue, so it can fade instead of stop.
 SFX = {
-    'rain_room': ('gentle steady rain against a window, heard from inside a quiet room at night', 30.0),
-    'typing_a': ('fast typing on a quiet laptop keyboard, short burst, close microphone, quiet room at night', 2.0),
-    'enter': ('single laptop keyboard enter key press, crisp click, close up', 1.0),
-    'mug_ding': ('light tap on a ceramic coffee mug, gentle ringing ding', 2.0),
-    'car_pass': ('a car passing on a wet street at night, tire hiss', 4.0),
-    'chirp_curious': (f'{VOICE}: short curious rising chirp, two soft electronic beeps going up', 1.0),
+    'chirp_curious': (f'{VOICE}: short curious rising chirp, two soft electronic beeps going up', 0.8, 0.6, False),
+    'chirp_dazed': (f'{VOICE}: dizzy wobbly descending warble beep', 1.0, 0.6, False),
+    'chirp_wow': (f'{VOICE}: amazed soft "ooh" chirp, warm rising electronic tone', 1.0, 0.6, False),
+    'chirp_happy': (f'{VOICE}: happy bubbly trill, quick cheerful beeps', 0.8, 0.6, False),
+    'chirp_startle': (f'{VOICE}: startled squeak, quick high electronic yelp', 0.6, 0.6, False),
+    'chirp_giggle': (f'{VOICE}: giggling, bubbly electronic chirps', 1.0, 0.6, False),
+    'chirp_uhoh': (f'{VOICE}: "uh-oh", two-note descending worried electronic beep', 0.9, 0.6, False),
+    'chirp_worried': (f'{VOICE}: nervous quiet whimper beep', 0.8, 0.6, False),
+    'chirp_sigh': (f'{VOICE}: relieved sigh, soft descending electronic tone', 1.1, 0.6, False),
+    'chirp_awe': (f'{VOICE}: soft amazed hum, gentle rising electronic tone full of wonder', 1.6, 0.6, False),
+    'chirp_gulp': (f'{VOICE}: nervous gulp, small electronic bloop', 0.6, 0.6, False),
+    'chirp_alarm': (f'{VOICE}: alarmed quick beeps, realizing it is late', 0.9, 0.6, False),
+    'chirp_wink': (f'{VOICE}: single soft playful blip', 0.5, 0.6, False),
+    'typing_a': ('fast typing on a quiet laptop keyboard, short burst, close microphone, quiet room at night', 1.6, 0.5, False),
+    'typing_b': ('quick typing of a short word on a laptop keyboard, close microphone, quiet room', 1.0, 0.5, False),
+    'typing_c': ('steady typing on a laptop keyboard, short command, close microphone, quiet room', 1.6, 0.5, False),
+    'enter': ('single laptop keyboard enter key press, crisp click, close up', 0.5, 0.6, False),
+    'key_click': ('single soft laptop key press, small click, close up', 0.5, 0.6, False),
+    'chair_stand': ('office chair creaks as someone stands up, quiet room at night', 1.6, 0.5, False),
+    'footsteps_away': ('soft footsteps walking away on a wooden floor, receding', 2.2, 0.5, False),
+    'door_close': ('bedroom door closing softly with a latch click, heard from inside the room', 1.6, 0.5, False),
+    'door_open': ('bedroom door opening with a latch click and a soft creak', 1.6, 0.5, False),
+    'footsteps_return': ('soft footsteps approaching on a wooden floor', 1.8, 0.5, False),
+    'chair_sit': ('office chair creaks as someone sits down', 1.4, 0.5, False),
+    'lcd_press': ('soft plastic creak of a laptop screen pressed gently, subtle', 0.7, 0.5, False),
+    'lcd_press_hard': ('laptop screen pressed harder, plastic creak with a faint electronic buzz', 0.9, 0.5, False),
+    'pop': ('magical soft pop with a sparkly shimmer, like a bubble bursting into light', 1.2, 0.5, False),
+    'pop_small': ('small soft cork-like pop', 0.5, 0.5, False),
+    'tiny_land': ('tiny plastic object lands softly on a laptop keyboard, small click', 0.5, 0.6, False),
+    'tiny_land_wood': ('tiny object lands on a wooden desk, soft tap', 0.5, 0.6, False),
+    'tiny_whoosh': ('tiny quick whoosh of a small object jumping', 0.6, 0.5, False),
+    'mug_ding': ('light tap on a ceramic coffee mug, gentle ringing ding', 1.6, 0.6, False),
+    'pen_bump': ('light knock against a wooden pencil on a desk', 0.5, 0.5, False),
+    'pen_roll': ('wooden pencil rolling across a wooden desk', 1.5, 0.6, False),
+    'pen_clatter': ('a pencil falls onto a wooden floor and bounces, clattering', 1.6, 0.6, False),
+    'climb_scramble': ('tiny quick soft taps on a glass screen, a small creature climbing', 3.6, 0.5, False),
+    'leap_whoosh': ('soft airy whoosh of a small leap', 0.9, 0.5, False),
+    'window_draft': ('cold wind blowing through a narrow open window gap, soft whistle', 3.0, 0.5, False),
+    'squeeze': ('small rubbery squeeze squeak', 0.8, 0.5, False),
+    'squeeze_fast': ('quick rubbery squeak and whoosh', 0.6, 0.5, False),
+    'fly_whoosh': ('fast whoosh of a small object flying past the camera', 1.3, 0.5, False),
+    'car_pass': ('a car passing on a wet street at night, tire hiss', 3.5, 0.5, False),
+    'birds_dawn': ('a few early morning birds chirping at dawn in a city, sparse and gentle', 6.5, 0.5, False),
+    'screen_dive': ('quick magical zip with a soft digital shimmer, diving into a screen', 1.0, 0.5, False),
+    'rain_room': ('gentle steady rain against a window, heard from inside a quiet room at night', 30.0, 0.4, True),
+    'city_ambience': ('night city ambience heard from a sixth floor ledge after rain, wet streets, distant traffic, light wind, no music', 26.0, 0.4, False),
 }
 
 # The film's first two score sections (Intro 10.5 s, Awakening 7.9 s), as one brief.
@@ -79,6 +121,11 @@ def ace_step(tags, seconds, seed):
     }
 
 
+def gen_seconds(cue):
+    """Length to generate for a cue: room to ring out, at least a second."""
+    return round(max(1.0, cue * 1.3 + 0.4), 2)
+
+
 def call(path, body=None):
     req = urllib.request.Request(COMFY + path, data=None if body is None else json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json'})
@@ -119,8 +166,8 @@ def main():
         for take in range(1, takes + 1):
             seed = 1000 + take
             if name in SFX:
-                prompt, secs = SFX[name]
-                g = stable_audio('stable_audio_3_small_sfx.safetensors', prompt, secs, seed)
+                prompt, cue = SFX[name][0], SFX[name][1]
+                g = stable_audio('stable_audio_3_small_sfx.safetensors', prompt, gen_seconds(cue), seed)
             else:
                 kind, tags = MUSIC[name]
                 g = ace_step(tags, SCORE_SECONDS, seed) if kind == 'ace' else \
