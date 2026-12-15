@@ -33,15 +33,34 @@ pub mod t {
     pub const HOP_O: f32 = 21.05;
     pub const HOP_OFF: f32 = 21.75;
     pub const LAND_DESK: f32 = 22.25;
+    pub const MUG_PEEK: f32 = 24.0;
+    pub const STARTLE: f32 = 25.0;
+    pub const TAP: f32 = 26.1;
+    pub const BACKUP: f32 = 27.0;
+    pub const BUMP: f32 = 27.6;
+    pub const EDGE: f32 = 28.72;
+    pub const FALL: f32 = 28.95;
+    pub const CLATTER: f32 = 29.35;
+    pub const CLIMB: f32 = 31.6;
+    pub const TOP: f32 = 35.9;
+    pub const LEAP: f32 = 39.4;
+    pub const SILL: f32 = 40.55;
+    pub const OUT: f32 = 43.3;
+    pub const JUMP: f32 = 45.0;
+    pub const GAP: f32 = 67.45;
+    pub const INSIDE: f32 = 67.6;
     pub const DIVE: f32 = 69.2;
+    pub const DOOR_OPEN: f32 = 69.8;
+    pub const SIT: f32 = 72.0;
     pub const TYPE3: f32 = 73.0;
     pub const ENTER3: f32 = 74.3;
     pub const OUT3: f32 = 74.45;
     pub const PROMPT4: f32 = 74.6;
     pub const WINK: f32 = 77.4;
+    pub const TITLE: f32 = 78.6;
 }
 
-/// The shots this port covers so far: (name, start, end).
+/// The film's shots: (name, start, end).
 pub const SHOTS: &[(&str, f32, f32)] = &[
     ("S01_desk", 0.0, 7.8),
     ("S02_screen", 7.8, 10.5),
@@ -50,10 +69,23 @@ pub const SHOTS: &[(&str, f32, f32)] = &[
     ("S05_hops", 18.4, 20.25),
     ("S05b_text", 20.25, 21.45),
     ("S05c_off", 21.45, 22.0),
+    ("S06_mug", 22.0, 27.05),
+    ("S07_pen", 27.05, 31.6),
+    ("S08_climb", 31.6, 35.9),
+    ("S09_top", 35.9, 40.55),
+    ("S10_gap", 40.55, 43.4),
+    ("S11_ledge", 43.4, 50.0),
+    ("S12_roofs", 50.0, 58.8),
+    ("S13_dawn", 58.8, 63.0),
+    ("S14_race", 63.0, 67.55),
+    ("S15_home", 67.55, 69.95),
+    ("S16_return", 69.95, 75.6),
+    ("S17_wink", 75.6, 78.6),
+    ("S18_title", 78.6, 84.0),
 ];
 
-/// Where this port ends for now, in the film's time.
-pub const END: f32 = 22.0;
+/// The film's end, in its own time.
+pub const END: f32 = 84.0;
 
 // ---------------------------------------------------------------- the cut
 
@@ -101,7 +133,7 @@ pub fn cut_of(tt: f32) -> f32 {
     tt + INSERTS.iter().filter(|i| i.0 < tt).map(|i| i.1).sum::<f32>()
 }
 
-/// Where the cut ends for now.
+/// Where the cut ends.
 pub fn end() -> f32 {
     cut_of(END)
 }
@@ -576,12 +608,25 @@ pub fn person(tt: f32, s: f32) -> ([f32; 3], bool) {
     if tt < 7.0 {
         return (mix(up, away, smooth(inv(t::WALK, 7.0, tt))), true);
     }
-    ([away[0], away[1], away[2] - 3.0], false)
+    if tt < 70.2 {
+        return ([away[0], away[1], away[2] - 3.0], false);
+    }
+    // back from the door at the end, and sits down again
+    if tt < t::SIT {
+        return (mix(mix(away, up, smooth(inv(70.2, 71.4, tt))), seat, smooth(inv(71.4, t::SIT, tt))), true);
+    }
+    ([seat[0], seat[1], seat[2] + 0.004 * (s * 2.2).sin()], true)
 }
 
-/// The hallway light: on until the door closes behind the programmer.
+/// The hallway light: on until the door closes behind the programmer, and
+/// again when they come back.
 pub fn hallway(tt: f32) -> f32 {
-    clamp01(1.0 - smooth(inv(t::DOOR - 0.15, t::DOOR + 0.05, tt)))
+    clamp01(1.0 - smooth(inv(t::DOOR - 0.15, t::DOOR + 0.05, tt)) + smooth(inv(t::DOOR_OPEN, t::DOOR_OPEN + 0.5, tt)))
+}
+
+/// How far the dawn has come (anim.bake's dawn_mix): 0 at night, 0.75 at most.
+pub fn dawn(tt: f32) -> f32 {
+    0.75 * smooth(inv(59.5, 66.5, tt))
 }
 
 /// The hops that type "hello": (start, landing, from key, to key, height).

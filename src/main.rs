@@ -1,7 +1,7 @@
-//! blink, rendered natively for the terminal: the film's opening (S01 to
-//! S05c, 0 to 22 s of the film) traced live from its own geometry and
-//! timeline, in a cut that begins on the viewer's terminal (timeline.rs,
-//! "the cut"). Times here are the cut's, in seconds.
+//! blink, rendered natively for the terminal: the whole film (S01 to S18,
+//! 84 s) traced live from its own geometry and timeline, in a cut that
+//! begins on the viewer's terminal (timeline.rs, "the cut"). Times here are
+//! the cut's, in seconds.
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
 //!   blink --play [--from=0] [--to=END]    play in this terminal, at its size
@@ -17,10 +17,13 @@
 //!
 //! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
 
+mod choreo;
+mod city;
 mod opening;
 mod set;
 mod shots;
 mod timeline;
+mod title;
 
 use cine::focus::{focus, Lens};
 use cine::font::{Atlas, JETBRAINS_MONO};
@@ -58,7 +61,7 @@ impl Film {
         let shot = shots::camera_at(s, &self.frame, &self.keys, self.cols as f32, self.rows as f32);
         let cam = Camera::look(shot.pos, shot.target, shot.lens);
         let c0 = Instant::now();
-        let world = set::world(tt, s, &self.frame, &self.keys, &self.term, &self.font);
+        let world = set::world(tt, s, &self.frame, &self.keys, &self.term, &self.font, self.cols as f32, self.rows as f32);
         let c1 = Instant::now();
         // depth of field from the shot's own lens: the circle of confusion
         // of something infinitely far, in dots
@@ -89,7 +92,8 @@ impl Film {
             _ => 0.0,
         };
         let square = cam.fwd.dot(-self.frame.ez) > 0.9995;
-        let text = square && (scale - 1.0).abs() < 0.005;
+        // (the end title's set is laid out on our grid, so it is always 1:1)
+        let text = (square && (scale - 1.0).abs() < 0.005) || timeline::shot_at(tt) == "S18_title";
 
         let st = Style {
             base: Base::Octant,
@@ -144,7 +148,7 @@ fn main() {
         let v: Vec<f32> = pr.split(',').map(|s| s.parse().unwrap()).collect();
         let shot = shots::camera_at(v[0], &film.frame, &film.keys, film.cols as f32, film.rows as f32);
         let cam = Camera::look(shot.pos, shot.target, shot.lens);
-        let world = set::world(timeline::film(v[0]), v[0], &film.frame, &film.keys, &film.term, &film.font);
+        let world = set::world(timeline::film(v[0]), v[0], &film.frame, &film.keys, &film.term, &film.font, film.cols as f32, film.rows as f32);
         let d = cam.ray(v[1], v[2], (film.cols * 2) as f32 / (film.rows * 4) as f32);
         match world.trace(cam.pos, d) {
             Some(h) => {

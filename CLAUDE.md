@@ -6,10 +6,13 @@ design, the decisions and what each take taught. Update that, not this file, wit
 
 - `compilm/` is the original repository (github.com/apoorvdarshan/compilm), ignored here; the film is in
   `compilm/films/blink/scene/` (`anim.py` timeline, `shots.py` cameras, `laptop.py`, `room.py`, `materials.py`)
+- The whole film is ported (S01 to S18). The cursor's choreography is in `src/choreo.rs`, the city and sky in
+  `src/city.rs`, the end title in `src/title.rs`; the film's own Cycles frames to compare against are in `lab/frames`
+  (frame f is film time (f-1)/24)
 - Ports keep Blender's coordinates and the film's names and numbers, so a value can be checked against the source;
   deliberate restaging is marked as such in the code
 - Traces on the graphics card (cine's `gpu.rs`) when there is a real one, else on the CPU (`--cpu` forces it);
-  textures exist twice, as closures in `set.rs` and as WGSL in `src/textures.wgsl`: change both, then compare
+  textures exist twice, as closures (`set.rs`, `city.rs`, `title.rs`) and as WGSL in `src/textures.wgsl`: change both, then compare
   frames against `--cpu`
 - Run: `cargo run --release -- --play`; frames with `--t=...,... --out=DIR`, previews with
   `../cine/tools/preview.py`; `--probe=T,X,Y` says what a ray hits

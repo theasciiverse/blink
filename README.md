@@ -14,20 +14,25 @@ meets the viewer's grid at 1:1 as real characters; the design is in `../cine/DES
 Needs `../cine` beside this folder: the renderer, private repo theasciiverse/cine, a path dependency.
 
 ```sh
-cargo run --release -- --play              # play the opening in this terminal; q quits
+cargo run --release -- --play              # play the film in this terminal; q quits
 cargo run --release -- --t=3,9.9 --out=DIR # frames as .ans and .cells
 python3 -I ../cine/tools/preview.py DIR/f00239.cells f00239.png
 ```
 
-So far: shots S01 to S05c (0 to 22 s of the film), opening on your own terminal as the programmer pushes and watches the build start, then from the desk to the cursor popping out of the screen, landing on the keyboard, hopping `hello` and jumping off the laptop.
+So far: the whole film, 0 to 84 s, opening on your own terminal as the programmer pushes and watches the build start, then the cursor's night: out of the screen, across the keyboard and the desk, up the screen, out under the window and over the city to dawn, home again before the programmer comes back, and the title.
 
 ## Where things are
 
 | Path | What it is |
 | --- | --- |
-| `src/timeline.rs` | The film's clock, ported from `scene/anim.py`: keystrokes, the 2D cursor, the programmer, the cursor's emergence |
-| `src/set.rs` | The room, the laptop and its live terminal, the city, the cursor |
-| `src/shots.rs` | One camera per shot, from `scene/shots.py`; S01 and S02 restaged square on to the laptop |
+| `src/timeline.rs` | The film's clock, ported from `scene/anim.py`: its beats and shots, keystrokes, the session, the programmer; the cut's own time |
+| `src/choreo.rs` | The cursor's journey, the pen and the flight path, from `scene/anim.py` |
+| `src/set.rs` | The room, the laptop and its live terminal, the cursor |
+| `src/city.rs` | The city outside and the sky, from `scene/city.py` |
+| `src/title.rs` | The end title, laid out on the viewer's grid |
+| `src/shots.rs` | One camera per shot, from `scene/shots.py`; the terminal shots restaged square on to the laptop |
+| `src/opening.rs` | The opening's plain characters on the viewer's own background |
+| `src/textures.wgsl` | The textures again, for the graphics card |
 | `src/main.rs` | Frames to files, live play, `--probe` for what a ray hits |
 | `lab/` | The first experiments: the finished film through six blitters (`blit/`), Blender render passes for the resolver |
 
@@ -37,5 +42,6 @@ So far: shots S01 to S05c (0 to 22 s of the film), opening on your own terminal 
 
 *blink* is by Apoorv Darshan and Claude Opus 5.5, MIT licensed
 ([apoorvdarshan/compilm](https://github.com/apoorvdarshan/compilm), `films/blink`). `src/timeline.rs`,
-`src/set.rs` and `src/shots.rs` port its timeline, set dimensions, colours and cameras; its copyright notice is in
+`src/choreo.rs`, `src/set.rs`, `src/city.rs`, `src/title.rs` and `src/shots.rs` port its timeline, animation, set
+dimensions, colours and cameras; its copyright notice is in
 `LICENSE`.

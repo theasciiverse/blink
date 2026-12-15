@@ -1,14 +1,18 @@
 // blink's textures on the graphics card: the same as the closures in
-// set.rs (wood, city, screen_surface, the key legends, the cursor), which
-// stay the reference. Each frame's numbers come from set::world through
+// set.rs (wood, screen_surface, the key legends, the cursor), city.rs (the
+// facades, the sky, the neon signs) and title.rs, which stay the reference. Each frame's numbers come from set::world through
 // World::film_data; `param` is where a material's numbers start.
 
 const TEX_WOOD: u32 = 1u;
-const TEX_CITY: u32 = 2u;
 const TEX_SCREEN: u32 = 3u;
 const TEX_LEGEND: u32 = 4u;
 const TEX_CURSOR: u32 = 5u;
+const TEX_FACADE: u32 = 6u; // city::gpu
+const TEX_SKY: u32 = 7u;
+const TEX_SIGN: u32 = 8u;
+const TEX_TITLE: u32 = 9u; // title::GPU_TITLE
 
+const TAG_SCENE: i32 = 0; // cine::tag::SCENE
 const TAG_TEXT: i32 = 2; // cine::tag::TEXT
 const TAG_SCREEN: i32 = 3; // cine::tag::SCREEN
 
@@ -32,26 +36,158 @@ fn wood(p: vec3f) -> vec3f {
     return mix(vec3f(0.045, 0.022, 0.010), vec3f(0.16, 0.085, 0.038), s * s);
 }
 
-fn city(p: vec3f) -> vec3f {
-    let x = p.x;
-    let z = p.z;
-    let col = ifloor(x / 4.0);
-    let height = 4.0 + 22.0 * hash1(col * 131u + 7u) + select(0.0, 14.0, hash1(col * 17u) > 0.8);
-    if z > height { return vec3f(0.030, 0.018, 0.014); }
-    let fx = x / 1.3;
-    let fz = z / 1.7;
-    let ix = ifloor(fx);
-    let iz = ifloor(fz);
-    let uu = fx - floor(fx);
-    let vv = fz - floor(fz);
-    let edge = (x / 4.0 - floor(x / 4.0)) < 0.06;
-    let lit = hash1(ix * 7919u + iz * 104729u) < 0.33 && uu > 0.2 && uu < 0.8 && vv > 0.25 && vv < 0.75 && !edge;
-    if lit {
-        let warm = hash1(ix * 31u + iz * 977u) < 0.75;
-        let k = 0.6 + 1.2 * hash1(ix * 53u + iz * 13u);
-        return select(vec3f(0.62, 0.75, 1.0), vec3f(1.0, 0.72, 0.42), warm) * k;
+// ---------------------------------------------------------------- the city (city.rs)
+
+/// city::hash3: three lattice coordinates to [0, 1).
+fn hash3(x: i32, y: i32, z: i32) -> f32 {
+    return hash1((bitcast<u32>(x) * 73856093u) ^ (bitcast<u32>(y) * 19349663u) ^ (bitcast<u32>(z) * 83492791u));
+}
+
+fn vnoise(p: vec3f) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u3 = f * f * (vec3f(3.0) - 2.0 * f);
+    let x = i32(i.x);
+    let y = i32(i.y);
+    let z = i32(i.z);
+    let x00 = mix(hash3(x, y, z), hash3(x + 1, y, z), u3.x);
+    let x10 = mix(hash3(x, y + 1, z), hash3(x + 1, y + 1, z), u3.x);
+    let x01 = mix(hash3(x, y, z + 1), hash3(x + 1, y, z + 1), u3.x);
+    let x11 = mix(hash3(x, y + 1, z + 1), hash3(x + 1, y + 1, z + 1), u3.x);
+    return mix(mix(x00, x10, u3.y), mix(x01, x11, u3.y), u3.z);
+}
+
+fn fbm3(p: vec3f, octaves: u32) -> f32 {
+    var v = 0.0;
+    var a = 1.0;
+    var fr = 1.0;
+    var tot = 0.0;
+    for (var o = 0u; o < octaves; o++) {
+        v += vnoise(p * fr) * a;
+        tot += a;
+        a *= 0.5;
+        fr *= 2.0;
     }
-    return vec3f(0.004, 0.004, 0.005);
+    return v / tot;
+}
+
+fn seg(x: f32, x0: f32, x1: f32, c0: vec3f, c1: vec3f) -> vec3f { return mix(c0, c1, (x - x0) / (x1 - x0)); }
+
+// a facade: seed, lights out, room light
+fn facade(b: u32, p: vec3f, n: vec3f, s: ptr<function, Surf>) {
+    (*s).emit = vec3f(0.0);
+    if n.z > 0.5 {
+        let k = 0.02 + 0.03 * hash3(i32(floor(p.x * 3.0)), i32(floor(p.y * 3.0)), 7);
+        (*s).albedo = vec3f(k);
+        return;
+    }
+    let uu = select(p.x, p.y, abs(n.x) > 0.5);
+    let cx = uu / 3.1;
+    let cz = p.z / 3.2;
+    let fx = cx - floor(cx);
+    let fz = cz - floor(cz);
+    let win = fx > 0.30 && fx < 0.70 && fz > 0.30 && fz < 0.80;
+    if !win {
+        let k = 0.07 + 0.05 * hash3(i32(floor(p.x * 0.7)), i32(floor(p.z * 0.7)), i32(floor(p.y * 0.7)));
+        (*s).albedo = vec3f(k, k * 0.93, k * 0.85);
+        return;
+    }
+    let rv = hash3(i32(floor(cx)), i32(floor(cz)), i32(film(b)));
+    (*s).albedo = vec3f(0.01, 0.012, 0.016);
+    if rv > 0.64 {
+        let warmth = fract(rv * 7.13);
+        var wcol: vec3f;
+        if warmth <= 0.6 { wcol = seg(warmth, 0.0, 0.6, vec3f(1.0, 0.55, 0.25), vec3f(1.0, 0.72, 0.42)); }
+        else if warmth <= 0.85 { wcol = seg(warmth, 0.6, 0.85, vec3f(1.0, 0.72, 0.42), vec3f(0.75, 0.85, 1.0)); }
+        else { wcol = seg(warmth, 0.85, 1.0, vec3f(0.75, 0.85, 1.0), vec3f(0.55, 0.75, 1.0)); }
+        let bright = fract(rv * 31.7) * 1.6 + 0.4;
+        let edge = clamp(1.0 - abs(fx - 0.5) * 2.6, 0.0, 1.0);
+        let cf = select(1.0, 1.0 - edge, fract(rv * 13.3) > 0.6);
+        (*s).emit = wcol * bright * cf * 1.3 * (1.0 - 0.7 * film(b + 1u)) * film(b + 2u);
+    }
+}
+
+// the sky: dawn, room light
+fn sky(b: u32, dir: vec3f) -> vec3f {
+    let e = clamp(2.0 * dir.z - 1.0, 0.0, 1.0);
+    var night: vec3f;
+    if e <= 0.12 { night = seg(e, 0.0, 0.12, vec3f(0.055, 0.035, 0.030), vec3f(0.030, 0.022, 0.028)); }
+    else if e <= 0.5 { night = seg(e, 0.12, 0.5, vec3f(0.030, 0.022, 0.028), vec3f(0.004, 0.006, 0.014)); }
+    else { night = vec3f(0.004, 0.006, 0.014); }
+    var day: vec3f;
+    if e <= 0.10 { day = seg(e, 0.0, 0.10, vec3f(0.55, 0.22, 0.10), vec3f(0.45, 0.25, 0.22)); }
+    else if e <= 0.25 { day = seg(e, 0.10, 0.25, vec3f(0.45, 0.25, 0.22), vec3f(0.16, 0.16, 0.30)); }
+    else if e <= 0.55 { day = seg(e, 0.25, 0.55, vec3f(0.16, 0.16, 0.30), vec3f(0.05, 0.09, 0.22)); }
+    else { day = vec3f(0.05, 0.09, 0.22); }
+    let c = mix(night, day, film(b));
+    let nz = fbm3(dir * 3.0, 6u);
+    let cl = 0.55 + (1.25 - 0.55) * clamp((nz - 0.35) / 0.4, 0.0, 1.0);
+    return mix(c, c * cl, 0.6) * film(b + 1u);
+}
+
+// a neon sign: left x, baseline z, size, colour, length, characters
+fn neon(b: u32, p: vec3f) -> vec3f {
+    let adv = 0.6 * film(b + 2u);
+    let ch_h = 2.0 * adv;
+    let uu = (p.x - film(b)) / adv;
+    let vv = (film(b + 1u) + 0.8 * ch_h - p.z) / ch_h;
+    let i = floor(uu);
+    if i < 0.0 || i >= film(b + 6u) || vv < 0.0 || vv >= 1.0 { return vec3f(0.0); }
+    return fv3(b + 3u) * font_cov(u32(film(b + 7u + u32(i))), uu - i, vv);
+}
+
+// ---------------------------------------------------------------- the end title (title.rs)
+
+fn title(b: u32, p: vec3f, s: ptr<function, Surf>) {
+    let cw = film(b + 2u);
+    let cols = film(b + 3u);
+    let colf = (p.x - film(b)) / cw + cols / 2.0;
+    let rowf = (film(b + 1u) - p.z) / (2.0 * cw) + film(b + 4u) / 2.0;
+    let a = film(b + 5u);
+    let left = film(b + 6u);
+    let base = film(b + 7u);
+    (*s).albedo = vec3f(0.0);
+    (*s).glyph = 0u;
+    (*s).tag = TAG_SCENE;
+    // the block cursor after the last letter typed
+    let block = film(b + 15u);
+    let bx0 = left + film(b + 16u) * a;
+    if block > 0.0 && colf >= bx0 + 0.04 * a && colf < bx0 + 0.96 * a && abs(rowf - (base - 0.3 * a)) < 0.42 * a {
+        (*s).emit = vec3f(0.80, 1.0, 0.92) * 6.0 * block;
+        return;
+    }
+    var emit = vec3f(0.0);
+    // the title's letters, drawn large: "blink"
+    let uu = (colf - left) / a;
+    let vv = (rowf - (base - 0.8 * a)) / a;
+    if uu >= 0.0 && uu < 5.0 && vv >= 0.0 && vv < 1.0 {
+        let i = u32(floor(uu));
+        var word = array<u32, 5>(98u, 108u, 105u, 110u, 107u);
+        emit += vec3f(0.95, 0.96, 1.0) * 2.2 * film(b + 10u + i) * font_cov(word[i], uu - floor(uu), vv);
+    }
+    // the two lines, a character to a cell
+    var tb = b + 19u;
+    for (var line = 0u; line < 2u; line++) {
+        let row = film(b + 8u + line);
+        let alpha = film(b + 17u + line);
+        let len = film(tb);
+        if alpha > 0.0 && rowf >= row && rowf < row + 1.0 {
+            let start = floor((cols - len) / 2.0);
+            let c = colf - start;
+            if c >= 0.0 && c < len {
+                let ch = u32(film(tb + 1u + u32(c)));
+                if ch != 32u {
+                    let cov = font_cov(ch, c - floor(c), rowf - row);
+                    (*s).emit = emit + vec3f(0.35, 0.40, 0.55) * alpha * cov;
+                    (*s).glyph = ch;
+                    (*s).tag = select(TAG_SCREEN, TAG_TEXT, cov > 0.3);
+                    return;
+                }
+            }
+        }
+        tb += 1u + u32(len);
+    }
+    (*s).emit = emit;
 }
 
 // the screen's numbers, in the order set::screen_data writes them
@@ -137,10 +273,13 @@ fn cursor_ramp(n: vec3f, v: vec3f) -> vec3f {
 fn film_tex(id: u32, param: u32, p: vec3f, uv: vec2f, n: vec3f, v: vec3f, s: ptr<function, Surf>) {
     switch id {
         case TEX_WOOD: { (*s).albedo = wood(p); (*s).emit = vec3f(0.0); }
-        case TEX_CITY: { (*s).albedo = vec3f(0.0); (*s).emit = city(p) * film(param); }
         case TEX_SCREEN: { screen(param, p, s); }
         case TEX_LEGEND: { legend(param, p, n, s); }
-        case TEX_CURSOR: { (*s).albedo = vec3f(0.0); (*s).emit = cursor_ramp(n, v); }
+        case TEX_CURSOR: { (*s).albedo = vec3f(0.0); (*s).emit = cursor_ramp(n, v) * film(param); }
+        case TEX_FACADE: { facade(param, p, n, s); }
+        case TEX_SKY: { (*s).albedo = vec3f(0.0); (*s).emit = sky(param, -v); }
+        case TEX_SIGN: { (*s).albedo = vec3f(0.0); (*s).emit = neon(param, p); }
+        case TEX_TITLE: { title(param, p, s); }
         default: {}
     }
 }
