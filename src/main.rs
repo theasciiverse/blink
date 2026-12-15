@@ -187,7 +187,10 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
     terminal::enable_raw_mode()?;
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
     // the terminal's own background, to fade from
-    let user_bg = if with_opening { opening::query_bg() } else { None };
+    // (black if it does not say)
+    let own_bg = if with_opening { opening::query_bg().unwrap_or([0; 3]) } else { [0; 3] };
+    let own_from = (timeline::cut::ZOOM0 + timeline::cut::ZOOM1) / 2.0;
+    let mut screen: Option<(usize, usize, [u8; 3])> = None;
     let mut target: Option<(usize, usize, Vec<Cell>)> = None;
     let tl_fade = |s: f32| timeline::smooth(timeline::inv(timeline::cut::ZOOM0 - opening::BG_FADE, timeline::cut::ZOOM0, s));
     let start = Instant::now();
@@ -232,7 +235,7 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
                 }
                 let fade = match &target {
                     Some((tc, tr, cells)) if k > 0.0 && (*tc, *tr) == (film.cols, film.rows) => {
-                        Some(opening::Fade { to: cells, from_bg: user_bg.unwrap_or([0; 3]), k })
+                        Some(opening::Fade { to: cells, own: opening::Own { bg: own_bg, screen: opening::screen_bg(cells) }, k })
                     }
                     _ => None,
                 };
@@ -259,7 +262,25 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
                 }
             }
             let t0 = Instant::now();
-            let (cells, _, _) = film.frame_at(tt);
+            let (mut cells, _, _) = film.frame_at(tt);
+            // on the terminal's own background until halfway through the
+            // pull back, then into the film's colours as the screen settles
+            let k = timeline::smooth(timeline::inv(own_from, timeline::cut::ZOOM1, tt));
+            if with_opening && k < 1.0 {
+                let screen = match screen {
+                    Some((c, r, sc)) if (c, r) == (film.cols, film.rows) => sc,
+                    _ => {
+                        let sc = opening::screen_bg(&film.frame_at(timeline::cut::ZOOM0).0);
+                        screen = Some((film.cols, film.rows, sc));
+                        sc
+                    }
+                };
+                let own = opening::Own { bg: own_bg, screen };
+                for c in cells.iter_mut() {
+                    c.fg = opening::on_own_bg(c.fg, own, k);
+                    c.bg = opening::on_own_bg(c.bg, own, k);
+                }
+            }
             render_t += t0.elapsed().as_secs_f64();
             // no newline after the last row: on a full terminal it would scroll
             s.push_str(&cine::out::ansi(&cells, film.cols).trim_end_matches('\n').replace('\n', "\r\n"));

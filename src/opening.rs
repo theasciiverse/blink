@@ -5,24 +5,64 @@
 //! would: the history, `git commit` and `git push` typed in real time, the
 //! push's output, `gh run watch` and its alternate screen, the film's block
 //! cursor at the prompt. The rendered film takes over at exactly 1:1 with
-//! the same cells (`shots::camera_at`), and pulls back from there. In the
-//! seconds before, every cell fades from the terminal's own background
-//! (asked for with OSC 11) to the first rendered frame's, so the take-over
-//! has no seam.
+//! the same cells (`shots::camera_at`), and pulls back from there. The
+//! terminal's own background (asked for with OSC 11) stays: the film is
+//! drawn on it (`on_own_bg`) until halfway through the pull back, and only
+//! then fades into the film's own colours. Before the take-over, the
+//! session's colours ease into the film's, so the switch has no seam.
 
 use crate::timeline::Term;
 use cine::resolve::{Cell, Kind};
 
-/// How long the fade into the rendered frame takes, ending at the take-over.
+/// How long the session's colours take to ease into the film's, ending at
+/// the take-over.
 pub const BG_FADE: f32 = 2.0;
 
-/// Where the fade is going: the first rendered frame, and the terminal's
-/// own background to start from.
+/// Where the session's colours are going: the first rendered frame, on the
+/// terminal's own background (`on_own_bg` at 0).
 pub struct Fade<'a> {
     pub to: &'a [Cell],
-    pub from_bg: [u8; 3],
+    pub own: Own,
     /// 0 to 1.
     pub k: f32,
+}
+
+/// The terminal's own background, and the screen's background as the film
+/// renders it.
+#[derive(Clone, Copy)]
+pub struct Own {
+    pub bg: [u8; 3],
+    pub screen: [u8; 3],
+}
+
+/// A film colour drawn on the terminal's own background, `k` of the way to
+/// the film's own: the black around the screen and the screen's background
+/// both become the terminal's background, and brighter colours keep their
+/// place above it (on a light background, as they are).
+pub fn on_own_bg(c: [u8; 3], own: Own, k: f32) -> [u8; 3] {
+    let mut g = [0u8; 3];
+    for i in 0..3 {
+        let (u, sc, x) = (own.bg[i] as f32, own.screen[i] as f32, c[i] as f32);
+        g[i] = if x <= sc {
+            u
+        } else if u <= 128.0 {
+            u + (x - sc) * (255.0 - u) / (255.0 - sc).max(1.0)
+        } else {
+            x
+        }
+        .round() as u8;
+    }
+    mix(g, c, k)
+}
+
+/// The screen's background in a rendered frame: its commonest background
+/// colour that is not black.
+pub fn screen_bg(cells: &[Cell]) -> [u8; 3] {
+    let mut n = std::collections::HashMap::new();
+    for c in cells.iter().filter(|c| c.bg != [0; 3]) {
+        *n.entry(c.bg).or_insert(0) += 1;
+    }
+    n.into_iter().max_by_key(|e| e.1).map_or([0; 3], |e| e.0)
 }
 
 /// The terminal's background colour, from its answer to OSC 11, or None if
@@ -107,13 +147,14 @@ pub fn frame(term: &Term, s: f32, cols: usize, rows: usize, fade: Option<&Fade>)
                 None => (plain.map_or(' ', |p| p.0), plain.map_or([0; 3], |p| p.1), None),
                 Some(f) => {
                     let t = &f.to[k];
-                    let bg = mix(f.from_bg, t.bg, f.k);
+                    let bg = mix(f.own.bg, on_own_bg(t.bg, f.own, 0.0), f.k);
+                    let tfg = on_own_bg(t.fg, f.own, 0.0);
                     match plain {
                         // the session's characters, taking on the frame's colour
-                        Some((ch, fg)) => (ch, if t.ch == ch { mix(fg, t.fg, f.k) } else { fg }, Some(bg)),
-                        // the room around the screen coming up (never the
-                        // frame's text, which may not be typed yet)
-                        None if !matches!(t.kind, Kind::Text) && t.ch != ' ' => (t.ch, mix(bg, t.fg, f.k), Some(bg)),
+                        Some((ch, fg)) => (ch, if t.ch == ch { mix(fg, tfg, f.k) } else { fg }, Some(bg)),
+                        // anything around the screen (never the frame's
+                        // text, which may not be typed yet)
+                        None if !matches!(t.kind, Kind::Text) && t.ch != ' ' => (t.ch, mix(bg, tfg, f.k), Some(bg)),
                         None => (' ', [0; 3], Some(bg)),
                     }
                 }
