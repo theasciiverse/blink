@@ -3,7 +3,9 @@
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
 //!   blink --play [--from=0] [--to=22]     play in this terminal, at its size
-//!                                         as it changes; q quits
+//!                                         as it changes; q quits. From 0 it
+//!                                         opens on the terminal itself
+//!                                         (opening.rs); --no-opening skips that
 //!   options: --ss=3 (samples per dot, each way; when playing, 2 on big
 //!   terminals) --cols=100 --rows=30 (when playing, a fixed size instead)
 //!   --cpu (trace on the CPU, not the graphics card) --tol=0.1 (adaptive
@@ -11,6 +13,7 @@
 //!
 //! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
 
+mod opening;
 mod set;
 mod shots;
 mod timeline;
@@ -126,7 +129,10 @@ fn main() {
     if a.iter().any(|s| s == "--play") {
         // the terminal's own size, unless asked for another
         let fixed = opt("cols").is_some() || opt("rows").is_some();
-        play(&mut film, fixed, opt("ss").is_none(), num("from", 0.0), num("to", timeline::END)).unwrap();
+        // the opening on the viewer's terminal, when the film starts from the top
+        let from = num("from", 0.0);
+        let with_opening = from == 0.0 && !a.iter().any(|s| s == "--no-opening");
+        play(&mut film, fixed, opt("ss").is_none(), with_opening, from, num("to", timeline::END)).unwrap();
         return;
     }
     // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T
@@ -171,15 +177,50 @@ fn auto_ss(cols: usize, rows: usize) -> usize {
 
 /// Plays from `from` to `to` in real time, following the terminal's size as
 /// it changes unless `fixed`.
-fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std::io::Result<()> {
+fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: f32, to: f32) -> std::io::Result<()> {
     use crossterm::{cursor, event, execute, terminal};
     let mut out = std::io::stdout();
     terminal::enable_raw_mode()?;
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut from = from;
     let mut frames = 0u32;
     let (mut render_t, mut write_t, mut bytes) = (0f64, 0f64, 0usize);
+    let quit = || -> std::io::Result<bool> {
+        while event::poll(Duration::from_millis(0))? {
+            if let event::Event::Key(k) = event::read()? {
+                if matches!(k.code, event::KeyCode::Char('q') | event::KeyCode::Esc) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
     let result = (|| -> std::io::Result<()> {
+        if with_opening {
+            // the session typed into the viewer's terminal, the wave, the cut
+            let o0 = Instant::now();
+            loop {
+                let el = o0.elapsed().as_secs_f32();
+                if el > opening::CUT + opening::WAVE + opening::HOLD {
+                    break;
+                }
+                let ft = el.min(opening::CUT);
+                let wt = (el > opening::CUT).then(|| el - opening::CUT);
+                let (c, r) = terminal::size()?;
+                let mut s = String::from("\x1b[?2026h");
+                s.push_str(&opening::frame(&film.term, ft, wt, c as usize, r as usize));
+                s.push_str("\x1b[?2026l");
+                out.write_all(s.as_bytes())?;
+                out.flush()?;
+                if quit()? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_secs_f32(1.0 / MAX_FPS));
+            }
+            from = opening::CUT;
+            start = Instant::now();
+        }
         let mut next = Instant::now();
         loop {
             // at most MAX_FPS: smooth enough, and leaves the machine and the
@@ -217,12 +258,8 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, from: f32, to: f32) -> std
             write_t += t1.elapsed().as_secs_f64();
             bytes += s.len();
             frames += 1;
-            while event::poll(Duration::from_millis(0))? {
-                if let event::Event::Key(k) = event::read()? {
-                    if matches!(k.code, event::KeyCode::Char('q') | event::KeyCode::Esc) {
-                        return Ok(());
-                    }
-                }
+            if quit()? {
+                return Ok(());
             }
         }
         Ok(())

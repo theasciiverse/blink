@@ -14,5 +14,5 @@ design, the decisions and what each take taught. Update that, not this file, wit
 - Run: `cargo run --release -- --play`; frames with `--t=...,... --out=DIR`, previews with
   `../cine/tools/preview.py`; `--probe=T,X,Y` says what a ray hits
 - Lab output (renders, passes, videos) stays out of git; scripts go in
-- The opening on the viewer's real terminal (typed session, then the wave, then the film) is designed in
-  `../cine/DESIGN.md`, not built yet
+- The opening on the viewer's real terminal (typed session, then the wave, then the cut to over the shoulder) is
+  `src/opening.rs`, designed in `../cine/DESIGN.md`; `--no-opening` skips it
