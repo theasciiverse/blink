@@ -95,8 +95,10 @@ pub const END: f32 = 84.0;
 /// on the screen while the build reports in. That time is inserted into
 /// the film's clock: (film time it is inserted at, seconds inserted).
 /// Everything ported from the film runs on film time; the session on the
-/// laptop's screen and the new camera run on the cut's time.
-pub const INSERTS: [(f32, f32); 2] = [(4.3, 12.9), (10.4, 4.0)];
+/// laptop's screen and the new camera run on the cut's time. The last
+/// holds on `git status` at 1:1, so its untracked `world/` (the film's
+/// punchline) is there long enough to read: the film gives it a second.
+pub const INSERTS: [(f32, f32); 3] = [(4.3, 12.9), (10.4, 4.0), (75.2, 3.0)];
 
 /// The cut's own beats, in its seconds.
 pub mod cut {
