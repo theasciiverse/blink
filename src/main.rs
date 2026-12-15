@@ -6,6 +6,8 @@
 //!                                         as it changes; q quits
 //!   options: --ss=3 (samples per dot, each way; when playing, 2 on big
 //!   terminals) --cols=100 --rows=30 (when playing, a fixed size instead)
+//!   --cpu (trace on the CPU, not the graphics card) --tol=0.1 (adaptive
+//!   sampling, CPU only)
 //!
 //! Previews: python3 -I tools/preview.py DIR/fNNNNN.cells OUT.png
 
@@ -37,6 +39,8 @@ struct Film {
     ss: usize,
     /// Adaptive sampling's tolerance, or 0 to trace every sample.
     tol: f32,
+    /// The graphics card, if there is one and it is wanted.
+    gpu: Option<std::cell::RefCell<cine::gpu::Gpu>>,
 }
 
 impl Film {
@@ -47,7 +51,9 @@ impl Film {
         let c0 = Instant::now();
         let world = set::world(tt, &self.frame, &self.keys, &self.term, &self.font);
         let c1 = Instant::now();
-        let scene = if self.tol > 0.0 { render_adaptive(&world, &cam, dw, dh, self.ss, self.tol) } else { render(&world, &cam, dw, dh, self.ss) };
+        let scene = if let Some(g) = &self.gpu {
+            g.borrow_mut().render(&world, &cam, dw, dh, self.ss)
+        } else if self.tol > 0.0 { render_adaptive(&world, &cam, dw, dh, self.ss, self.tol) } else { render(&world, &cam, dw, dh, self.ss) };
         let c2 = Instant::now();
 
         // depth of field from the shot's own lens: the circle of confusion
@@ -102,7 +108,17 @@ fn main() {
         rows: num("rows", 30.0) as usize,
         ss: num("ss", 3.0) as usize,
         tol: num("tol", 0.0),
+        gpu: None,
     };
+    // the graphics card unless told otherwise; the CPU when there is none
+    // (or adaptive sampling is asked for, which only the CPU tracer does)
+    if !a.iter().any(|s| s == "--cpu") && film.tol == 0.0 {
+        film.gpu = cine::gpu::Gpu::new(include_str!("textures.wgsl"), &film.font).map(std::cell::RefCell::new);
+        match &film.gpu {
+            Some(g) => eprintln!("tracing on {}", g.borrow().name),
+            None => eprintln!("no graphics adapter; tracing on the CPU"),
+        }
+    }
     if a.iter().any(|s| s == "--play") {
         // the terminal's own size, unless asked for another
         let fixed = opt("cols").is_some() || opt("rows").is_some();

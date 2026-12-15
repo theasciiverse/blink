@@ -8,6 +8,9 @@ design, the decisions and what each take taught. Update that, not this file, wit
   `compilm/films/blink/scene/` (`anim.py` timeline, `shots.py` cameras, `laptop.py`, `room.py`, `materials.py`)
 - Ports keep Blender's coordinates and the film's names and numbers, so a value can be checked against the source;
   deliberate restaging is marked as such in the code
+- Traces on the graphics card (cine's `gpu.rs`) when there is a real one, else on the CPU (`--cpu` forces it);
+  textures exist twice, as closures in `set.rs` and as WGSL in `src/textures.wgsl`: change both, then compare
+  frames against `--cpu`
 - Run: `cargo run --release -- --play`; frames with `--t=...,... --out=DIR`, previews with
   `../cine/tools/preview.py`; `--probe=T,X,Y` says what a ray hits
 - Lab output (renders, passes, videos) stays out of git; scripts go in

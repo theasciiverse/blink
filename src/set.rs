@@ -279,6 +279,49 @@ fn wood(p: Vec3) -> Surf {
     Surf { albedo: a.lerp(b, s * s), emit: Vec3::ZERO, glyph: 0, tag: None }
 }
 
+/// The texture ids of textures.wgsl.
+mod gpu {
+    pub const WOOD: u32 = 1;
+    pub const CITY: u32 = 2;
+    pub const SCREEN: u32 = 3;
+    pub const LEGEND: u32 = 4;
+    pub const CURSOR: u32 = 5;
+}
+
+/// screen_surface's numbers for textures.wgsl, in the order it reads them:
+/// the frame, the text grid's geometry, the block cursor, the ripple, the
+/// background, then the visible text as (character, r, g, b) per cell.
+fn screen_data(tt: f32, f: &TermFrame, term: &Term, out: &mut Vec<f32>) {
+    let (bc, br) = term.insertion(tt);
+    let glow = term.block_glow(tt);
+    let press = tl::press(tt);
+    let (bx0, by0) = cell_local(bc as f32 + tl::glance(tt), br as f32);
+    let (bw, bh) = (CHAR_W * 0.98 * (1.0 + 0.25 * press) * 0.5, LINE_H * 0.98 * (1.0 + 0.15 * press) * 0.5);
+    let block = Vec3::new(0.85, 1.0, 0.94) * 1.8 * glow * (1.0 + 0.8 * press);
+    let (rg, rs) = tl::ripple(tt);
+    let (hx, hy) = cell_local(HOME.0 as f32, HOME.1 as f32);
+    let bg = Vec3::new(0.010, 0.012, 0.022);
+    let vis: Vec<_> = term.visible(tt).filter(|c| c.col >= 0 && c.row >= 0).collect();
+    let cols = vis.iter().map(|c| c.col + 1).max().unwrap_or(1);
+    let rows = vis.iter().map(|c| c.row + 1).max().unwrap_or(1);
+    out.extend(f.o.to_array());
+    out.extend(f.ex.to_array());
+    out.extend(f.ey.to_array());
+    out.extend([TERM_X0, TERM_Y0, CHAR_W, LINE_H, glow, bx0, by0, bw, bh]);
+    out.extend(block.to_array());
+    out.extend([rg, rs, hx, hy]);
+    out.extend(bg.to_array());
+    out.extend([cols as f32, rows as f32]);
+    let start = out.len();
+    out.resize(start + (cols * rows) as usize * 4, 0.0);
+    // later characters win a cell, as in screen_surface's map
+    for c in vis {
+        let k = start + (c.row * cols + c.col) as usize * 4;
+        let rgb = Vec3::from(c.colour.0) * c.colour.1;
+        out[k..k + 4].copy_from_slice(&[c.ch as u32 as f32, rgb.x, rgb.y, rgb.z]);
+    }
+}
+
 /// Everything the screen shows at time t.
 fn screen_surface(tt: f32, f: TermFrame, term: Arc<Term>, font: Arc<Atlas>) -> impl Fn(Vec3, [f32; 2], Vec3, Vec3) -> Surf + Sync {
     // the visible text, as a grid
@@ -361,12 +404,16 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     let bulb = w.mat(Mat::emissive([1.0 * 6.0, 0.55 * 6.0, 0.22 * 6.0]));
     let mut desk = Mat::glossy([0.1, 0.05, 0.02], 0.06, 60.0);
     desk.tex = Some(Box::new(|p, _, _, _| wood(p)));
+    desk.gpu_tex = (gpu::WOOD, 0);
     let desk = w.mat(desk);
     let mut cty = Mat::emissive([0.0; 3]);
     cty.tex = Some(Box::new(|p, _, _, _| city(p)));
+    cty.gpu_tex = (gpu::CITY, 0);
     let cty = w.mat(cty);
     let mut scr = Mat::emissive([0.0; 3]); // the film's screen is pure emission
     scr.tex = Some(Box::new(screen_surface(tt, *f, term.clone(), font.clone())));
+    scr.gpu_tex = (gpu::SCREEN, w.film_data.len() as u32);
+    screen_data(tt, f, term, &mut w.film_data);
     let scr = w.mat(scr);
 
     // ---------------------------------------------------------------- room
@@ -466,6 +513,8 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
                     tag: None,
                 }
             }));
+            m.gpu_tex = (gpu::LEGEND, w.film_data.len() as u32);
+            w.film_data.extend([kx, ky, adv, base, ch as u32 as f32, glow, single as u32 as f32]);
             w.mat(m)
         } else {
             keycap
@@ -509,6 +558,7 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
             let c = if facing < 0.55 { stops[0].1.lerp(stops[1].1, facing / 0.55) } else { stops[1].1.lerp(stops[2].1, (facing - 0.55) / 0.45) };
             Surf { albedo: Vec3::ZERO, emit: c * 0.8, glyph: 0, tag: None }
         }));
+        hm.gpu_tex = (gpu::CURSOR, 0);
         let hero = w.mat(hm);
         let rad = (0.0016 * cs.min_element()).min(half.min_element() * 0.95);
         w.add_unshadowed(Shape::RoundBox { c, r: cr, h: half, rad }, hero, tag::HERO);
