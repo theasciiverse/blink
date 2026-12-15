@@ -51,11 +51,6 @@ impl Film {
         let c0 = Instant::now();
         let world = set::world(tt, &self.frame, &self.keys, &self.term, &self.font);
         let c1 = Instant::now();
-        let scene = if let Some(g) = &self.gpu {
-            g.borrow_mut().render(&world, &cam, dw, dh, self.ss)
-        } else if self.tol > 0.0 { render_adaptive(&world, &cam, dw, dh, self.ss, self.tol) } else { render(&world, &cam, dw, dh, self.ss) };
-        let c2 = Instant::now();
-
         // depth of field from the shot's own lens: the circle of confusion
         // of something infinitely far, in dots
         let focus_d = (shot.focus - shot.pos).dot(cam.fwd).max(0.003);
@@ -64,7 +59,16 @@ impl Film {
         // blur and glow limits were set at 200 dots wide; keep their size in the frame
         let res = dw as f32 / 200.0;
         let lens = Lens { focus: focus_d, aperture, max_coc: 12.0 * res, glow_radius: 2.0 * res, glow_threshold: 1.2 };
-        let (dots, dw, dh) = focus(&scene, &lens);
+        // on the card, tracing and focus in one go (timed as the trace)
+        let (dots, dw, dh, c2) = if let Some(g) = &self.gpu {
+            let r = g.borrow_mut().render_dots(&world, &cam, dw, dh, self.ss, &lens);
+            (r.0, r.1, r.2, Instant::now())
+        } else {
+            let scene = if self.tol > 0.0 { render_adaptive(&world, &cam, dw, dh, self.ss, self.tol) } else { render(&world, &cam, dw, dh, self.ss) };
+            let c2 = Instant::now();
+            let r = focus(&scene, &lens);
+            (r.0, r.1, r.2, c2)
+        };
         let c3 = Instant::now();
 
         // does the laptop's text meet our grid at 1:1 in this frame?
