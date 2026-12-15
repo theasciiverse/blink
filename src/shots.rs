@@ -35,17 +35,27 @@ pub fn align(cols: f32, rows: f32) -> (f32, f32) {
 /// The shape the shots were framed for: 100x30 cells, 200x120 dots.
 const FRAMED_ASPECT: f32 = 200.0 / 120.0;
 
+/// How far from the screen a square-on camera may stand: in front of the
+/// programmer's head, which a camera 0.56 m out (120 columns) stood inside.
+/// 100 columns put it 0.469 m out, so every grid up to that is unchanged.
+const SQUARE_ON_MAX: f32 = 0.47;
+
 /// The camera square on to the screen, `cols` of our columns showing as
-/// many laptop columns times `scale`, aimed so that at scale 1 the grids meet.
-fn square_on(f: &TermFrame, scale: f32, lens: f32, cols: f32, rows: f32) -> (Vec3, Vec3) {
+/// many laptop columns times `scale`, aimed so that at scale 1 the grids
+/// meet: (position, target, lens). A wider grid needs more of the screen in
+/// view, so the camera would back off with it, and at 158 columns it stood
+/// inside the programmer's head; past SQUARE_ON_MAX the lens widens instead.
+/// A flat screen seen square on looks the same through any lens.
+fn square_on(f: &TermFrame, scale: f32, lens: f32, cols: f32, rows: f32) -> (Vec3, Vec3, f32) {
     let (x0, y0) = cell_local(0.0, 0.0);
     let al = align(cols, rows);
     let cx = x0 + (cols / 2.0 - (al.0 + 0.5)) * CHAR_W;
     let cy = y0 - (rows / 2.0 - (al.1 + 0.5)) * LINE_H;
     let c = f.world(cx, cy, 0.0);
     let width = cols * CHAR_W / scale;
+    let lens = lens.min(SQUARE_ON_MAX * 36.0 / width);
     let d = width / 2.0 / (18.0 / lens);
-    (c + f.ez * d, c)
+    (c + f.ez * d, c, lens)
 }
 
 /// The camera at cut time `s`: the opening's own moves, then the film's
@@ -149,8 +159,8 @@ fn framed(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
         "S02_screen" => {
             // the push in: from texture to real characters, landing on 1:1
             let s = tl::lerp(0.55, 1.0, tl::smooth(tl::inv(7.8, 9.7, tt)));
-            let (pos, target) = square_on(f, s, 50.0, cols, rows);
-            Shot { pos, target, lens: 50.0, fstop: 4.0, focus: target, exposure: 0.2, fit: false }
+            let (pos, target, lens) = square_on(f, s, 50.0, cols, rows);
+            Shot { pos, target, lens, fstop: 4.0, focus: target, exposure: 0.2, fit: false }
         }
         "S04_landing" => {
             // low on the keyboard beside the A key, looking up at the end
@@ -171,8 +181,8 @@ fn framed(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
         "S05b_text" => {
             // restaged: the screen at 1:1 again, so "hello" is typed onto
             // the viewer's grid in real characters
-            let (pos, target) = square_on(f, 1.0, 50.0, cols, rows);
-            Shot { pos, target, lens: 50.0, fstop: 5.6, focus: target, exposure: 0.2, fit: false }
+            let (pos, target, lens) = square_on(f, 1.0, 50.0, cols, rows);
+            Shot { pos, target, lens, fstop: 5.6, focus: target, exposure: 0.2, fit: false }
         }
         "S06_mug" => {
             // side on: the cursor on the left, the mug's glossy wall (and its reflection) on the right
@@ -264,8 +274,8 @@ fn framed(tt: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot {
         "S16_return" => {
             // restaged: close on the text at 1:1, so "git status" and its
             // answer come up on the viewer's grid in real characters
-            let (pos, target) = square_on(f, 1.0, 50.0, cols, rows);
-            Shot { pos, target, lens: 50.0, fstop: 5.6, focus: target, exposure: 0.2, fit: false }
+            let (pos, target, lens) = square_on(f, 1.0, 50.0, cols, rows);
+            Shot { pos, target, lens, fstop: 5.6, focus: target, exposure: 0.2, fit: false }
         }
         "S17_wink" => {
             // macro on the block cursor at the new prompt, as it winks

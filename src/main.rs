@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Brightness of the whole film, on top of each shot's own exposure.
-const BASE_EXPOSURE: f32 = 2.0;
+pub const BASE_EXPOSURE: f32 = 2.0;
 
 /// The fastest `--play` goes.
 const MAX_FPS: f32 = 30.0;

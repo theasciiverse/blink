@@ -139,14 +139,17 @@ fn neon(b: u32, p: vec3f) -> vec3f {
 // ---------------------------------------------------------------- the end title (title.rs)
 
 // title.rs's layout: O.x, O.z, cell width, cols, rows, letter advance,
-// left, baseline, the three lines' rows (b..b+10); the letters' glow
-// (b+11..15); block, letters typed, the lines' alphas (b+16..20); then
-// each line as length, amber from, amber to, characters
+// left, baseline, the three lines' rows (b..b+10); the wordmark's left and
+// top (b+11, b+12) and its 33 columns as pixel bits, r, g, b (b+13..144);
+// the letters' glow (b+145..149); block, letters typed, the lines' alphas
+// (b+150..154); then each line as length, amber from, amber to, characters
 fn title_bold(ch: u32, uu: f32, vv: f32) -> f32 {
     let c = font_cov(ch, uu, vv);
     if uu >= 0.06 { return max(c, font_cov(ch, uu - 0.06, vv)); }
     return c;
 }
+
+const TG: u32 = 134u; // the wordmark's 2 + 33 * 4 numbers, before the rest
 
 fn title(b: u32, p: vec3f, s: ptr<function, Surf>) {
     let cw = film(b + 2u);
@@ -160,26 +163,39 @@ fn title(b: u32, p: vec3f, s: ptr<function, Surf>) {
     (*s).glyph = 0u;
     (*s).tag = TAG_SCENE;
     // the block cursor after the last letter typed
-    let block = film(b + 16u);
-    let bx0 = left + film(b + 17u) * a;
+    let block = film(b + TG + 16u);
+    let bx0 = left + film(b + TG + 17u) * a;
     if block > 0.0 && colf >= bx0 + 0.04 * a && colf < bx0 + 0.96 * a && abs(rowf - (base - 0.3 * a)) < 0.42 * a {
         (*s).emit = vec3f(0.80, 1.0, 0.92) * 0.5 * block;
         return;
     }
     var emit = vec3f(0.0);
+    // Asciiverse's wordmark, a pixel to a column and half a row
+    let lx = film(b + 11u);
+    let ly = film(b + 12u);
+    if film(b + TG + 20u) > 0.0 && rowf >= ly && rowf < ly + 2.0 && colf >= lx && colf < lx + 33.0 {
+        let lb = b + 13u + u32(colf - lx) * 4u;
+        let y = u32((rowf - ly) * 2.0);
+        if ((u32(film(lb)) >> y) & 1u) == 1u {
+            (*s).emit = fv3(lb + 1u) * film(b + TG + 20u);
+        } else {
+            (*s).emit = vec3f(0.0);
+        }
+        return;
+    }
     // the title's letters, drawn large and bold: "blink"
     let uu = (colf - left) / a;
     let vv = (rowf - (base - 0.8 * a)) / a;
     if uu >= 0.0 && uu < 5.0 && vv >= 0.0 && vv < 1.0 {
         let i = u32(floor(uu));
         var word = array<u32, 5>(98u, 108u, 105u, 110u, 107u);
-        emit += vec3f(0.95, 0.96, 1.0) * 0.5 * film(b + 11u + i) * title_bold(word[i], uu - floor(uu), vv);
+        emit += vec3f(0.95, 0.96, 1.0) * 0.5 * film(b + TG + 11u + i) * title_bold(word[i], uu - floor(uu), vv);
     }
     // the lines, a character to a cell
-    var tb = b + 21u;
+    var tb = b + TG + 21u;
     for (var line = 0u; line < 3u; line++) {
         let row = film(b + 8u + line);
-        let alpha = film(b + 18u + line);
+        let alpha = film(b + TG + 18u + line);
         let len = film(tb);
         if alpha > 0.0 && rowf >= row && rowf < row + 1.0 {
             let start = floor((cols - len) / 2.0);
