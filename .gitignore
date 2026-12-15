@@ -17,3 +17,8 @@
 *.cells
 *.log
 *.cast
+# generated sound: takes, listening reels, spectrograms
+/lab/sound/
+*.flac
+*.wav
+*.mp3
