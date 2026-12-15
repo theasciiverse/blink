@@ -12,3 +12,6 @@ crossterm = "0.29"
 
 [profile.release]
 opt-level = 3
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

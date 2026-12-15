@@ -62,29 +62,24 @@ pub fn camera_at(s: f32, f: &TermFrame, k: &Keys, cols: f32, rows: f32) -> Shot 
     let (x0, y0) = cell_local(0.0, 0.0);
     let c0 = f.world(x0 + (cols / 2.0 - 0.5) * CHAR_W, y0 - (rows / 2.0 - 0.5) * LINE_H, 0.0);
     let d0 = cols * CHAR_W / 2.0 / (18.0 / lens);
-    // the screen alone on black: about a quarter of the frame at 100x30
-    let d1 = 1.0;
-    let one = |pos: Vec3, target: Vec3, exposure: f32| Shot { pos, target, lens, fstop: s01.fstop, focus: sc, exposure, fit: false };
+    // where it ends: S01's own camera, square on like everything here
+    let d1 = (s01.pos - sc).dot(n);
+    let c1 = s01.pos - n * d1;
+    let one = |c: Vec3, d: f32, exposure: f32| Shot { pos: c + n * d, target: c, lens, fstop: s01.fstop, focus: sc, exposure, fit: false };
     if s < cut::ZOOM0 {
-        return one(c0 + n * d0, c0, 0.2);
+        return one(c0, d0, 0.2);
     }
-    // the pull back comes out over the programmer's shoulder, on S01's
-    // line (straight back would pass through their head), aimed at the
-    // screen so it stays in the middle of the black
-    let side = s01.pos - (sc + n * (s01.pos - sc).dot(n));
-    if s < cut::FADE0 {
-        // distance eased in its logarithm, so it reads as one steady move out
-        let u = tl::smoother(tl::inv(cut::ZOOM0, cut::ZOOM1, s));
-        let d = d0 * (d1 / d0).powf(u);
-        let w = tl::smoother(tl::inv(0.0, 0.8, u));
-        let c = c0.lerp(sc, w);
-        return one(c + n * d + side * (d / d1).min(1.0) * w, c, 0.2);
-    }
-    // the room comes up, and the camera settles into S01 (square on)
+    // the pull back, without turning: the screen shrinks and slides to
+    // where S01 has it. Distance eases in its logarithm, so the shrinking
+    // reads as one steady move, and the screen's place in the frame eases
+    // in step, so it glides there in a straight line.
+    let u = tl::smoother(tl::inv(cut::ZOOM0, cut::ZOOM1, s));
+    let d = d0 * (d1 / d0).powf(u);
+    let (q0, q1) = ((sc - c0) / d0, (sc - c1) / d1);
+    let c = sc - q0.lerp(q1, u) * d;
+    // the room comes up around it; the light brings the exposure with it
     let v = tl::smoother(tl::inv(cut::FADE0, cut::FADE1, s));
-    let pos = (sc + n * d1 + side).lerp(s01.pos, v);
-    let target = sc.lerp(s01.target, v);
-    Shot { pos, target, lens, fstop: s01.fstop, focus: sc, exposure: tl::lerp(0.2, s01.exposure, v), fit: false }
+    one(c, d, tl::lerp(0.2, s01.exposure, v))
 }
 
 /// The name of what is on screen at cut time `s`, for notes.

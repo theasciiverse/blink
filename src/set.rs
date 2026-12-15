@@ -544,6 +544,8 @@ pub fn world(tt: f32, s: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &
     w.add(Shape::Quad { c: lid_c(SCREEN_CZ, 0.0007), ex: f.ex * (SCREEN_W / 2.0), ey: f.ey * (SCREEN_H / 2.0) }, scr, tag::SCREEN);
 
     // ---------------------------------------------------------------- the programmer
+    // there through the pull back too: their head comes in across the
+    // screen as the camera passes it, a shape in the dark (David)
     let (pp, present) = tl::person(tt, s);
     if present {
         let o = Vec3::from(pp);

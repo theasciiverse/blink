@@ -186,6 +186,10 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
     let mut out = std::io::stdout();
     terminal::enable_raw_mode()?;
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+    // the terminal's own background, to fade from
+    let user_bg = if with_opening { opening::query_bg() } else { None };
+    let mut target: Option<(usize, usize, Vec<Cell>)> = None;
+    let tl_fade = |s: f32| timeline::smooth(timeline::inv(timeline::cut::ZOOM0 - opening::BG_FADE, timeline::cut::ZOOM0, s));
     let start = Instant::now();
     let mut frames = 0u32;
     let (mut render_t, mut write_t, mut bytes) = (0f64, 0f64, 0usize);
@@ -214,10 +218,26 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
                 break;
             }
             if with_opening && tt < timeline::cut::ZOOM0 {
-                // the session as plain characters on the viewer's terminal
+                // the session as plain characters on the viewer's terminal,
+                // fading at the end into the first rendered frame
                 let (c, r) = terminal::size()?;
+                let (c, r) = (c as usize, r as usize);
+                let k = tl_fade(tt);
+                if k > 0.0 && target.as_ref().is_none_or(|t: &(usize, usize, Vec<Cell>)| (t.0, t.1) != (c, r)) {
+                    (film.cols, film.rows) = (c.max(20), r.max(8));
+                    if adapt_ss {
+                        film.ss = auto_ss(film.cols, film.rows);
+                    }
+                    target = Some((c, r, film.frame_at(timeline::cut::ZOOM0).0));
+                }
+                let fade = match &target {
+                    Some((tc, tr, cells)) if k > 0.0 && (*tc, *tr) == (film.cols, film.rows) => {
+                        Some(opening::Fade { to: cells, from_bg: user_bg.unwrap_or([0; 3]), k })
+                    }
+                    _ => None,
+                };
                 let mut s = String::from("\x1b[?2026h");
-                s.push_str(&opening::frame(&film.term, tt, c as usize, r as usize));
+                s.push_str(&opening::frame(&film.term, tt, c, r, fade.as_ref()));
                 s.push_str("\x1b[?2026l");
                 out.write_all(s.as_bytes())?;
                 out.flush()?;

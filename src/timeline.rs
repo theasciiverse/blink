@@ -64,19 +64,21 @@ pub const END: f32 = 22.0;
 /// the film's clock: (film time it is inserted at, seconds inserted).
 /// Everything ported from the film runs on film time; the session on the
 /// laptop's screen and the new camera run on the cut's time.
-pub const INSERTS: [(f32, f32); 2] = [(4.3, 10.4), (10.4, 4.0)];
+pub const INSERTS: [(f32, f32); 2] = [(4.3, 12.9), (10.4, 4.0)];
 
 /// The cut's own beats, in its seconds.
 pub mod cut {
-    /// The pull back from 1:1 begins, and ends with the screen on black.
+    /// The pull back from 1:1, slow: the screen shrinks, on black, to
+    /// where it sits in S01.
     pub const ZOOM0: f32 = 8.2;
-    pub const ZOOM1: f32 = 10.7;
-    /// The room comes up around the screen, ending on over the shoulder
-    /// (the film's S01 at 4.3 s, resumed from here).
-    pub const FADE0: f32 = 11.7;
-    pub const FADE1: f32 = 14.7;
-    /// gh leaves the alternate screen: the run is done.
-    pub const ALT_OFF: f32 = 23.0;
+    pub const ZOOM1: f32 = 13.7;
+    /// The room comes up around the screen; then the film's S01 resumes at
+    /// 4.3 s (INSERTS).
+    pub const FADE0: f32 = 14.2;
+    pub const FADE1: f32 = 17.2;
+    /// gh leaves the alternate screen: the run is done (in the hold on the
+    /// screen at 1:1, film 10.4 = cut 23.3 to 27.3).
+    pub const ALT_OFF: f32 = 25.5;
 }
 
 /// Film time at cut time `s` (held still through each insert).
@@ -341,9 +343,10 @@ impl Term {
         ];
         let jobs_at = alt.0 + 2.3;
         let steps_at = jobs_at + 1.0;
-        // each step's tick, in the cut's time: the programmer watches the
-        // first four, and goes once the build is under way
-        let done = [steps_at + 0.6, steps_at + 1.6, steps_at + 2.4, steps_at + 3.4, 18.6, 20.4, 21.4, 21.9, 22.4];
+        // each step's tick, in the cut's time: the first four through the
+        // pull back and the room coming up; the programmer goes once the
+        // build is under way, and the rest come in after
+        let done = [steps_at + 0.6, steps_at + 1.9, steps_at + 3.1, 15.4, cut_of(7.1), cut_of(9.2), 23.8, 24.3, 24.8];
         let gl = |chars: &mut Vec<Ch>, row: i32, col: i32, s: &str, colour, on: f32, off: f32| {
             for (i, ch) in s.chars().enumerate() {
                 if ch != ' ' {
