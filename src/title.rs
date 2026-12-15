@@ -27,7 +27,7 @@ pub const LENS: f32 = 50.0;
 pub const WORD: &str = "blink";
 pub const SUB: &str = "a Compilm film";
 pub const BY: &str = "made entirely in code by Claude Opus 5.5";
-pub const BROUGHT: &str = "brought to a terminal near you by the";
+pub const BROUGHT: &str = "brought to a terminal near you by";
 /// Asciiverse's wordmark, hand-lettered in half blocks: av's `LOGO`
 /// (`av/src/ui.rs`), as on the website. Each character is two pixels, top
 /// and bottom, so it is 33 by 4; drawn a pixel to a dot pair, it resolves
