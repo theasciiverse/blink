@@ -78,7 +78,7 @@ fn screen(b: u32, p: vec3f, s: ptr<function, Surf>) {
         if ch != 0u {
             let cov = font_cov(ch, colf - floor(colf), rowf - floor(rowf));
             emit = mix(emit, fv3(cb + 1u), cov);
-            glyph = ch;
+            glyph = font_char(ch);
             if cov > 0.3 { tag = TAG_TEXT; }
         }
     }
@@ -137,7 +137,7 @@ fn cursor_ramp(n: vec3f, v: vec3f) -> vec3f {
 fn film_tex(id: u32, param: u32, p: vec3f, uv: vec2f, n: vec3f, v: vec3f, s: ptr<function, Surf>) {
     switch id {
         case TEX_WOOD: { (*s).albedo = wood(p); (*s).emit = vec3f(0.0); }
-        case TEX_CITY: { (*s).albedo = vec3f(0.0); (*s).emit = city(p); }
+        case TEX_CITY: { (*s).albedo = vec3f(0.0); (*s).emit = city(p) * film(param); }
         case TEX_SCREEN: { screen(param, p, s); }
         case TEX_LEGEND: { legend(param, p, n, s); }
         case TEX_CURSOR: { (*s).albedo = vec3f(0.0); (*s).emit = cursor_ramp(n, v); }

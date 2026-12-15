@@ -1,11 +1,15 @@
 //! blink, rendered natively for the terminal: the film's opening (S01 to
-//! S05c, 0 to 22 s) traced live from its own geometry and timeline.
+//! S05c, 0 to 22 s of the film) traced live from its own geometry and
+//! timeline, in a cut that begins on the viewer's terminal (timeline.rs,
+//! "the cut"). Times here are the cut's, in seconds.
 //!
 //!   blink --t=3.0,9.5,12.6 --out=DIR      frames to DIR/fNNNNN.{ans,cells}
-//!   blink --play [--from=0] [--to=22]     play in this terminal, at its size
-//!                                         as it changes; q quits. From 0 it
-//!                                         opens on the terminal itself
-//!                                         (opening.rs); --no-opening skips that
+//!   blink --play [--from=0] [--to=END]    play in this terminal, at its size
+//!                                         as it changes; q quits. Until the
+//!                                         pull back, the session is plain
+//!                                         characters on the terminal's own
+//!                                         background (opening.rs);
+//!                                         --no-opening renders it instead
 //!   options: --ss=3 (samples per dot, each way; when playing, 2 on big
 //!   terminals) --cols=100 --rows=30 (when playing, a fixed size instead)
 //!   --cpu (trace on the CPU, not the graphics card) --tol=0.1 (adaptive
@@ -47,12 +51,14 @@ struct Film {
 }
 
 impl Film {
-    fn frame_at(&self, tt: f32) -> (Vec<Cell>, Vec<Level>, String) {
+    /// The frame at cut time `s`.
+    fn frame_at(&self, s: f32) -> (Vec<Cell>, Vec<Level>, String) {
         let (dw, dh) = (self.cols * 2, self.rows * 4);
-        let shot = shots::camera(tt, &self.frame, &self.keys, self.cols as f32, self.rows as f32);
+        let tt = timeline::film(s);
+        let shot = shots::camera_at(s, &self.frame, &self.keys, self.cols as f32, self.rows as f32);
         let cam = Camera::look(shot.pos, shot.target, shot.lens);
         let c0 = Instant::now();
-        let world = set::world(tt, &self.frame, &self.keys, &self.term, &self.font);
+        let world = set::world(tt, s, &self.frame, &self.keys, &self.term, &self.font);
         let c1 = Instant::now();
         // depth of field from the shot's own lens: the circle of confusion
         // of something infinitely far, in dots
@@ -97,7 +103,7 @@ impl Film {
         let (cells, levels) = resolve(&dots, dw, dh, &st);
         let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
         let stages = format!("world {:.1} trace {:.1} focus {:.1} resolve {:.1}", ms(c0, c1), ms(c1, c2), ms(c2, c3), ms(c3, Instant::now()));
-        let note = format!("t {tt:.2} {} text-scale {scale:.3}{} [{stages}]", timeline::shot_at(tt), if text { " TEXT" } else { "" });
+        let note = format!("s {s:.2} film {tt:.2} {} text-scale {scale:.3}{} [{stages}]", shots::name_at(s), if text { " TEXT" } else { "" });
         (cells, levels, note)
     }
 }
@@ -129,18 +135,16 @@ fn main() {
     if a.iter().any(|s| s == "--play") {
         // the terminal's own size, unless asked for another
         let fixed = opt("cols").is_some() || opt("rows").is_some();
-        // the opening on the viewer's terminal, when the film starts from the top
-        let from = num("from", 0.0);
-        let with_opening = from == 0.0 && !a.iter().any(|s| s == "--no-opening");
-        play(&mut film, fixed, opt("ss").is_none(), with_opening, from, num("to", timeline::END)).unwrap();
+        let with_opening = !a.iter().any(|s| s == "--no-opening");
+        play(&mut film, fixed, opt("ss").is_none(), with_opening, num("from", 0.0), num("to", timeline::end())).unwrap();
         return;
     }
     // --probe=T,X,Y: what the ray through image point (X, Y) in [0, 1] hits at time T
     if let Some(pr) = opt("probe") {
         let v: Vec<f32> = pr.split(',').map(|s| s.parse().unwrap()).collect();
-        let shot = shots::camera(v[0], &film.frame, &film.keys, film.cols as f32, film.rows as f32);
+        let shot = shots::camera_at(v[0], &film.frame, &film.keys, film.cols as f32, film.rows as f32);
         let cam = Camera::look(shot.pos, shot.target, shot.lens);
-        let world = set::world(v[0], &film.frame, &film.keys, &film.term, &film.font);
+        let world = set::world(timeline::film(v[0]), v[0], &film.frame, &film.keys, &film.term, &film.font);
         let d = cam.ray(v[1], v[2], (film.cols * 2) as f32 / (film.rows * 4) as f32);
         match world.trace(cam.pos, d) {
             Some(h) => {
@@ -182,8 +186,7 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
     let mut out = std::io::stdout();
     terminal::enable_raw_mode()?;
     execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
-    let mut start = Instant::now();
-    let mut from = from;
+    let start = Instant::now();
     let mut frames = 0u32;
     let (mut render_t, mut write_t, mut bytes) = (0f64, 0f64, 0usize);
     let quit = || -> std::io::Result<bool> {
@@ -197,30 +200,6 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
         Ok(false)
     };
     let result = (|| -> std::io::Result<()> {
-        if with_opening {
-            // the session typed into the viewer's terminal, the wave, the cut
-            let o0 = Instant::now();
-            loop {
-                let el = o0.elapsed().as_secs_f32();
-                if el > opening::CUT + opening::WAVE + opening::HOLD {
-                    break;
-                }
-                let ft = el.min(opening::CUT);
-                let wt = (el > opening::CUT).then(|| el - opening::CUT);
-                let (c, r) = terminal::size()?;
-                let mut s = String::from("\x1b[?2026h");
-                s.push_str(&opening::frame(&film.term, ft, wt, c as usize, r as usize));
-                s.push_str("\x1b[?2026l");
-                out.write_all(s.as_bytes())?;
-                out.flush()?;
-                if quit()? {
-                    return Ok(());
-                }
-                std::thread::sleep(Duration::from_secs_f32(1.0 / MAX_FPS));
-            }
-            from = opening::CUT;
-            start = Instant::now();
-        }
         let mut next = Instant::now();
         loop {
             // at most MAX_FPS: smooth enough, and leaves the machine and the
@@ -233,6 +212,19 @@ fn play(film: &mut Film, fixed: bool, adapt_ss: bool, with_opening: bool, from: 
             let tt = from + start.elapsed().as_secs_f32();
             if tt > to {
                 break;
+            }
+            if with_opening && tt < timeline::cut::ZOOM0 {
+                // the session as plain characters on the viewer's terminal
+                let (c, r) = terminal::size()?;
+                let mut s = String::from("\x1b[?2026h");
+                s.push_str(&opening::frame(&film.term, tt, c as usize, r as usize));
+                s.push_str("\x1b[?2026l");
+                out.write_all(s.as_bytes())?;
+                out.flush()?;
+                if quit()? {
+                    return Ok(());
+                }
+                continue;
             }
             let mut s = String::from("\x1b[?2026h\x1b[H");
             if !fixed {

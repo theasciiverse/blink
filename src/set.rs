@@ -291,9 +291,9 @@ mod gpu {
 /// screen_surface's numbers for textures.wgsl, in the order it reads them:
 /// the frame, the text grid's geometry, the block cursor, the ripple, the
 /// background, then the visible text as (character, r, g, b) per cell.
-fn screen_data(tt: f32, f: &TermFrame, term: &Term, out: &mut Vec<f32>) {
-    let (bc, br) = term.insertion(tt);
-    let glow = term.block_glow(tt);
+fn screen_data(tt: f32, s: f32, f: &TermFrame, term: &Term, out: &mut Vec<f32>) {
+    let (bc, br) = term.insertion(s);
+    let glow = term.block_glow(s);
     let press = tl::press(tt);
     let (bx0, by0) = cell_local(bc as f32 + tl::glance(tt), br as f32);
     let (bw, bh) = (CHAR_W * 0.98 * (1.0 + 0.25 * press) * 0.5, LINE_H * 0.98 * (1.0 + 0.15 * press) * 0.5);
@@ -301,7 +301,7 @@ fn screen_data(tt: f32, f: &TermFrame, term: &Term, out: &mut Vec<f32>) {
     let (rg, rs) = tl::ripple(tt);
     let (hx, hy) = cell_local(HOME.0 as f32, HOME.1 as f32);
     let bg = Vec3::new(0.010, 0.012, 0.022);
-    let vis: Vec<_> = term.visible(tt).filter(|c| c.col >= 0 && c.row >= 0).collect();
+    let vis: Vec<_> = term.visible(s).into_iter().filter(|c| c.col >= 0 && c.row >= 0).collect();
     let cols = vis.iter().map(|c| c.col + 1).max().unwrap_or(1);
     let rows = vis.iter().map(|c| c.row + 1).max().unwrap_or(1);
     out.extend(f.o.to_array());
@@ -318,19 +318,19 @@ fn screen_data(tt: f32, f: &TermFrame, term: &Term, out: &mut Vec<f32>) {
     for c in vis {
         let k = start + (c.row * cols + c.col) as usize * 4;
         let rgb = Vec3::from(c.colour.0) * c.colour.1;
-        out[k..k + 4].copy_from_slice(&[c.ch as u32 as f32, rgb.x, rgb.y, rgb.z]);
+        out[k..k + 4].copy_from_slice(&[cine::font::gpu_code(c.ch) as f32, rgb.x, rgb.y, rgb.z]);
     }
 }
 
 /// Everything the screen shows at time t.
-fn screen_surface(tt: f32, f: TermFrame, term: Arc<Term>, font: Arc<Atlas>) -> impl Fn(Vec3, [f32; 2], Vec3, Vec3) -> Surf + Sync {
+fn screen_surface(tt: f32, s: f32, f: TermFrame, term: Arc<Term>, font: Arc<Atlas>) -> impl Fn(Vec3, [f32; 2], Vec3, Vec3) -> Surf + Sync {
     // the visible text, as a grid
     let mut grid: std::collections::HashMap<(i32, i32), (char, Vec3)> = Default::default();
-    for c in term.visible(tt) {
+    for c in term.visible(s) {
         grid.insert((c.col, c.row), (c.ch, Vec3::from(c.colour.0) * c.colour.1));
     }
-    let (bc, br) = term.insertion(tt);
-    let glow = term.block_glow(tt);
+    let (bc, br) = term.insertion(s);
+    let glow = term.block_glow(s);
     let press = tl::press(tt);
     let (bx0, by0) = cell_local(bc as f32 + tl::glance(tt), br as f32);
     let (bw, bh) = (CHAR_W * 0.98 * (1.0 + 0.25 * press) * 0.5, LINE_H * 0.98 * (1.0 + 0.15 * press) * 0.5);
@@ -382,9 +382,12 @@ fn screen_surface(tt: f32, f: TermFrame, term: Arc<Term>, font: Arc<Atlas>) -> i
     }
 }
 
-/// Build the world as it stands at time t.
-pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atlas>) -> World {
-    let mut w = World { ambient: Vec3::new(0.0025, 0.0028, 0.0040), sky: Vec3::new(0.02, 0.015, 0.012), ..Default::default() };
+/// Build the world as it stands at film time `tt`, cut time `s` (the
+/// laptop's session, the light in the room, the programmer's breathing).
+pub fn world(tt: f32, s: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atlas>) -> World {
+    // the screen's light on the room, and the rest of the room's light
+    let (lit_screen, room) = tl::lit(s);
+    let mut w = World { ambient: Vec3::new(0.0025, 0.0028, 0.0040) * room, sky: Vec3::new(0.02, 0.015, 0.012) * room, ..Default::default() };
 
     // ---------------------------------------------------------------- materials
     let alu = w.mat(Mat::glossy([0.05, 0.05, 0.055], 0.35, 30.0)); // metal in the film: no diffuse colour, only sheen
@@ -401,19 +404,24 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     let terracotta = w.mat(Mat::diffuse([0.30, 0.12, 0.06]));
     let leaf = w.mat(Mat::diffuse([0.05, 0.12, 0.04]));
     let books = [w.mat(Mat::diffuse([0.30, 0.10, 0.08])), w.mat(Mat::diffuse([0.08, 0.14, 0.25])), w.mat(Mat::diffuse([0.40, 0.36, 0.30]))];
-    let bulb = w.mat(Mat::emissive([1.0 * 6.0, 0.55 * 6.0, 0.22 * 6.0]));
+    let bulb = w.mat(Mat::emissive([1.0 * 6.0 * room, 0.55 * 6.0 * room, 0.22 * 6.0 * room]));
     let mut desk = Mat::glossy([0.1, 0.05, 0.02], 0.06, 60.0);
     desk.tex = Some(Box::new(|p, _, _, _| wood(p)));
     desk.gpu_tex = (gpu::WOOD, 0);
     let desk = w.mat(desk);
     let mut cty = Mat::emissive([0.0; 3]);
-    cty.tex = Some(Box::new(|p, _, _, _| city(p)));
-    cty.gpu_tex = (gpu::CITY, 0);
+    cty.tex = Some(Box::new(move |p, _, _, _| {
+        let mut c = city(p);
+        c.emit *= room;
+        c
+    }));
+    cty.gpu_tex = (gpu::CITY, w.film_data.len() as u32);
+    w.film_data.push(room);
     let cty = w.mat(cty);
     let mut scr = Mat::emissive([0.0; 3]); // the film's screen is pure emission
-    scr.tex = Some(Box::new(screen_surface(tt, *f, term.clone(), font.clone())));
+    scr.tex = Some(Box::new(screen_surface(tt, s, *f, term.clone(), font.clone())));
     scr.gpu_tex = (gpu::SCREEN, w.film_data.len() as u32);
-    screen_data(tt, f, term, &mut w.film_data);
+    screen_data(tt, s, f, term, &mut w.film_data);
     let scr = w.mat(scr);
 
     // ---------------------------------------------------------------- room
@@ -536,7 +544,7 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     w.add(Shape::Quad { c: lid_c(SCREEN_CZ, 0.0007), ex: f.ex * (SCREEN_W / 2.0), ey: f.ey * (SCREEN_H / 2.0) }, scr, tag::SCREEN);
 
     // ---------------------------------------------------------------- the programmer
-    let (pp, present) = tl::person(tt);
+    let (pp, present) = tl::person(tt, s);
     if present {
         let o = Vec3::from(pp);
         w.add(Shape::Ell { c: o + Vec3::new(0.0, 0.0, 0.42), r: Mat3::IDENTITY, rad: Vec3::new(0.085 * 0.92, 0.085 * 1.05, 0.085 * 1.18) }, person, tag::SCENE);
@@ -568,23 +576,23 @@ pub fn world(tt: f32, f: &TermFrame, k: &Keys, term: &Arc<Term>, font: &Arc<Atla
     // ---------------------------------------------------------------- lights
     // the terminal's own light on the keyboard and the programmer
     w.lights.push(Light { shape: LightShape::Rect { c: f.world(0.0, 0.0, 0.004), ex: f.ex * (SCREEN_W / 2.0), ey: f.ey * (SCREEN_H / 2.0), n: f.ez },
-        power: Vec3::new(0.70, 0.78, 1.0) * 0.9,
+        power: Vec3::new(0.70, 0.78, 1.0) * 0.9 * lit_screen,
         // a fill for the dim screen: it lights, but a real reflection of the screen is dark
         spec: 0.0,
     });
     // cool city light through the window
-    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, 0.40, 1.45), ex: Vec3::new(0.5, 0.0, 0.0), ey: Vec3::new(0.0, 0.0, 0.5), n: Vec3::NEG_Y }, power: Vec3::new(0.55, 0.65, 1.0) * 6.0 });
+    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, 0.40, 1.45), ex: Vec3::new(0.5, 0.0, 0.0), ey: Vec3::new(0.0, 0.0, 0.5), n: Vec3::NEG_Y }, power: Vec3::new(0.55, 0.65, 1.0) * 6.0 * room });
     // the fairy lights' warm glow on the wall and desk
     w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, WALL_Y - 0.05, WIN[3] + 0.02), ex: Vec3::new(0.6, 0.0, 0.0), ey: Vec3::new(0.0, 0.03, 0.0), n: Vec3::new(0.0, -0.5, -0.85).normalize() },
-        power: Vec3::new(1.0, 0.55, 0.25) * 2.2,
+        power: Vec3::new(1.0, 0.55, 0.25) * 2.2 * room,
     });
     // a dim fill so the room is not pure black
-    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, -1.5, 2.9), ex: Vec3::new(1.0, 0.0, 0.0), ey: Vec3::new(0.0, 1.0, 0.0), n: Vec3::NEG_Z }, power: Vec3::new(0.7, 0.75, 1.0) * 0.5 });
+    w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(0.0, -1.5, 2.9), ex: Vec3::new(1.0, 0.0, 0.0), ey: Vec3::new(0.0, 1.0, 0.0), n: Vec3::NEG_Z }, power: Vec3::new(0.7, 0.75, 1.0) * 0.5 * room });
     // the hallway, through the door, until it closes
     let hall = tl::hallway(tt);
     if hall > 0.0 {
         w.lights.push(Light { spec: 1.0, shape: LightShape::Rect { c: Vec3::new(-1.62, -1.6, 1.05), ex: Vec3::new(0.0, 0.0, 1.0), ey: Vec3::new(0.025, 0.054, 0.0), n: Vec3::new(0.906, -0.423, 0.0) },
-            power: Vec3::new(1.0, 0.62, 0.32) * 22.0 * hall,
+            power: Vec3::new(1.0, 0.62, 0.32) * 22.0 * hall * room,
         });
     }
     w

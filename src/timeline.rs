@@ -11,7 +11,10 @@ pub mod t {
     pub const PROMPT2: f32 = 2.75;
     pub const TYPE2: f32 = 3.05;
     pub const ENTER2: f32 = 3.75;
+    // the film's push output and next prompt; the cut's longer push replaces them
+    #[allow(dead_code)]
     pub const OUT2: f32 = 4.15;
+    #[allow(dead_code)]
     pub const PROMPT3: f32 = 4.25;
     pub const STAND: f32 = 5.0;
     pub const WALK: f32 = 5.9;
@@ -49,8 +52,64 @@ pub const SHOTS: &[(&str, f32, f32)] = &[
     ("S05c_off", 21.45, 22.0),
 ];
 
-/// Where this port ends for now.
+/// Where this port ends for now, in the film's time.
 pub const END: f32 = 22.0;
+
+// ---------------------------------------------------------------- the cut
+
+/// blink as played here departs from the film (DESIGN.md, "The opening,
+/// second take"): it starts on the viewer's terminal, pulls back to the
+/// laptop's screen alone on black, lights the room around it, and holds
+/// on the screen while the build reports in. That time is inserted into
+/// the film's clock: (film time it is inserted at, seconds inserted).
+/// Everything ported from the film runs on film time; the session on the
+/// laptop's screen and the new camera run on the cut's time.
+pub const INSERTS: [(f32, f32); 2] = [(4.3, 10.4), (10.4, 4.0)];
+
+/// The cut's own beats, in its seconds.
+pub mod cut {
+    /// The pull back from 1:1 begins, and ends with the screen on black.
+    pub const ZOOM0: f32 = 8.2;
+    pub const ZOOM1: f32 = 10.7;
+    /// The room comes up around the screen, ending on over the shoulder
+    /// (the film's S01 at 4.3 s, resumed from here).
+    pub const FADE0: f32 = 11.7;
+    pub const FADE1: f32 = 14.7;
+    /// gh leaves the alternate screen: the run is done.
+    pub const ALT_OFF: f32 = 23.0;
+}
+
+/// Film time at cut time `s` (held still through each insert).
+pub fn film(s: f32) -> f32 {
+    let mut off = 0.0;
+    for (at, d) in INSERTS {
+        if s < at + off {
+            return s - off;
+        }
+        if s < at + off + d {
+            return at;
+        }
+        off += d;
+    }
+    s - off
+}
+
+/// Cut time of film time `tt` (the start of a hold, at an insert).
+pub fn cut_of(tt: f32) -> f32 {
+    tt + INSERTS.iter().filter(|i| i.0 < tt).map(|i| i.1).sum::<f32>()
+}
+
+/// Where the cut ends for now.
+pub fn end() -> f32 {
+    cut_of(END)
+}
+
+/// The light in the room at cut time `s`: (the screen's light on the room,
+/// everything else), each 0 to 1. Dark through the pull back; the screen's
+/// own glow finds the programmer's hands and face first, then the room.
+pub fn lit(s: f32) -> (f32, f32) {
+    (smooth(inv(cut::FADE0, cut::FADE0 + 1.4, s)), smooth(inv(cut::FADE0 + 0.7, cut::FADE1, s)))
+}
 
 pub fn shot_at(tt: f32) -> &'static str {
     SHOTS.iter().find(|s| tt >= s.1 && tt < s.2).map_or(SHOTS[SHOTS.len() - 1].0, |s| s.0)
@@ -148,21 +207,54 @@ pub const TILDE: ([f32; 3], f32) = ([0.25, 0.75, 1.0], 3.0);
 pub const DOLLAR: ([f32; 3], f32) = ([0.35, 0.95, 0.55], 3.0);
 pub const RED: ([f32; 3], f32) = ([1.0, 0.22, 0.26], 4.5);
 
-pub const HOME: (i32, i32) = (4, 12);
+/// gh's colours (bold is the typed white).
+pub const YELLOW: ([f32; 3], f32) = ([1.0, 0.78, 0.22], 3.0);
+pub const GREEN: ([f32; 3], f32) = DOLLAR;
+pub const CYAN: ([f32; 3], f32) = TILDE;
 
+/// The laptop's terminal: 80 columns by 24 rows.
+pub const ROWS: i32 = 24;
+
+/// Where the prompt is when the cursor wakes, on the screen: the bottom
+/// row, since the build's report scrolled the session up. (The film has
+/// it at row 12 of a session that never scrolls.)
+pub const HOME: (i32, i32) = (4, ROWS - 1);
+
+/// The prompt's row in the whole session, scrolled-off rows included.
+const HOME_ROW: i32 = 37;
+
+#[derive(Clone, Copy)]
 pub struct Ch {
     pub col: i32,
+    /// The row in the session (the main screen counts every row ever
+    /// printed; the alternate screen counts from its own top).
     pub row: i32,
     pub ch: char,
     pub colour: ([f32; 3], f32),
     pub on: f32,
     pub off: f32,
+    /// On gh's alternate screen rather than the main one.
+    pub alt: bool,
 }
 
+/// The laptop's session, in the cut's time (`film`): the film's own
+/// session up to `git push`, then the end of the programmer's day, which is
+/// new: the push itself, `gh run watch` on the alternate screen with the
+/// build's steps ticking over, and its report when the run is done. The
+/// programmer leaves while it builds; the report scrolls the session up
+/// and leaves the prompt on the bottom row, where the cursor wakes.
 pub struct Term {
     pub chars: Vec<Ch>,
-    pub keystrokes: Vec<f32>,
-    pub hello_del: [f32; 5],
+    /// Keystrokes: `git commit`, `git push`, `gh run watch`, `git status`.
+    keys: [Vec<f32>; 4],
+    /// Enter after each of those.
+    enter: [f32; 4],
+    /// When each new prompt appeared.
+    prompts: Vec<f32>,
+    /// gh's alternate screen: from, to.
+    pub alt: (f32, f32),
+    /// The hops' "hello", deleted when the cursor comes home.
+    hello_del: [f32; 5],
 }
 
 impl Term {
@@ -171,120 +263,259 @@ impl Term {
         let line = |chars: &mut Vec<Ch>, row: i32, col: i32, s: &str, colour, on: f32, off: f32| {
             for (i, ch) in s.chars().enumerate() {
                 if ch != ' ' {
-                    chars.push(Ch { col: col + i as i32, row, ch, colour, on, off });
+                    chars.push(Ch { col: col + i as i32, row, ch, colour, on, off, alt: false });
                 }
             }
         };
-        line(&mut chars, 0, 0, "Last login: Wed Dec  9 23:41:07 on ttys001", DIM, -1.0, 1e9);
-        for (row, body) in [(2, "> blink@2.0.0 test"), (3, "> node --test"), (4, "# pass 42"), (5, "# fail 0")] {
-            line(&mut chars, row, 0, body, OUT, -1.0, 1e9);
-        }
         let prompt = |chars: &mut Vec<Ch>, row: i32, on: f32| {
-            chars.push(Ch { col: 0, row, ch: '~', colour: TILDE, on, off: 1e9 });
-            chars.push(Ch { col: 2, row, ch: '$', colour: DOLLAR, on, off: 1e9 });
+            chars.push(Ch { col: 0, row, ch: '~', colour: TILDE, on, off: 1e9, alt: false });
+            chars.push(Ch { col: 2, row, ch: '$', colour: DOLLAR, on, off: 1e9, alt: false });
         };
-        for (row, cmd) in [(1, "npm test"), (6, "git add .")] {
-            prompt(&mut chars, row, -1.0);
-            line(&mut chars, row, 4, cmd, TYPED, -1.0, 1e9);
-        }
         let typed = |chars: &mut Vec<Ch>, row: i32, col0: i32, s: &str, t0: f32, cps: f32, seed: i64| -> Vec<f32> {
             let mut tt = t0;
             let mut times = Vec::new();
             for (i, ch) in s.chars().enumerate() {
                 if ch != ' ' {
-                    chars.push(Ch { col: col0 + i as i32, row, ch, colour: TYPED, on: tt, off: 1e9 });
+                    chars.push(Ch { col: col0 + i as i32, row, ch, colour: TYPED, on: tt, off: 1e9, alt: false });
                 }
                 times.push(tt);
                 tt += (1.0 / cps) * (0.55 + 0.9 * hash1(seed * 977 + i as i64 * 31));
             }
             times
         };
+
+        // the film's session, as it is
+        line(&mut chars, 0, 0, "Last login: Wed Dec  9 23:41:07 on ttys001", DIM, -1.0, 1e9);
+        for (row, body) in [(2, "> blink@2.0.0 test"), (3, "> node --test"), (4, "# pass 42"), (5, "# fail 0")] {
+            line(&mut chars, row, 0, body, OUT, -1.0, 1e9);
+        }
+        for (row, cmd) in [(1, "npm test"), (6, "git add .")] {
+            prompt(&mut chars, row, -1.0);
+            line(&mut chars, row, 4, cmd, TYPED, -1.0, 1e9);
+        }
         prompt(&mut chars, 7, -1.0);
         let k1 = typed(&mut chars, 7, 4, "git commit -m \"fix\"", t::TYPE1, 15.5, 1);
         line(&mut chars, 8, 0, "[main 3f9c2a1] fix", OUT, t::OUT1, 1e9);
         line(&mut chars, 9, 0, " 1 file changed, 1 insertion(+)", OUT, t::OUT1, 1e9);
         prompt(&mut chars, 10, t::PROMPT2);
         let k2 = typed(&mut chars, 10, 4, "git push", t::TYPE2, 13.0, 2);
-        line(&mut chars, 11, 0, "   3f9c2a1..8b1e4d0  main -> main", OUT, t::OUT2, 1e9);
-        prompt(&mut chars, 12, t::PROMPT3);
-        // the cursor's hops type "hello"; it deletes them when it comes home
-        let hello_times = [19.0, 19.68, 20.35, 20.85, 21.3];
-        let hello_del = [69.36, 69.47, 69.58, 69.69, 69.8];
+
+        // the push, as git prints it (progress counts rewrite their line)
+        let progress = |chars: &mut Vec<Ch>, row: i32, label: &str, n: usize, t0: f32, t1: f32, done: &str| {
+            for i in 1..=n {
+                let a = t0 + (t1 - t0) * (i - 1) as f32 / n as f32;
+                let b = t0 + (t1 - t0) * i as f32 / n as f32;
+                line(chars, row, 0, &format!("{label}: {:3}% ({i}/{n})", 100 * i / n), OUT, a, b);
+            }
+            line(chars, row, 0, &format!("{label}: 100% ({n}/{n}), {done}"), OUT, t1, 1e9);
+        };
+        let p0 = t::ENTER2 + 0.12;
+        line(&mut chars, 11, 0, "Enumerating objects: 5, done.", OUT, p0, 1e9);
+        progress(&mut chars, 12, "Counting objects", 5, p0 + 0.06, p0 + 0.3, "done.");
+        line(&mut chars, 13, 0, "Delta compression using up to 8 threads", OUT, p0 + 0.34, 1e9);
+        progress(&mut chars, 14, "Compressing objects", 3, p0 + 0.36, p0 + 0.5, "done.");
+        progress(&mut chars, 15, "Writing objects", 3, p0 + 0.52, p0 + 0.95, "328 bytes | 328.00 KiB/s, done.");
+        line(&mut chars, 16, 0, "Total 3 (delta 2), reused 0 (delta 0), pack-reused 0", OUT, p0 + 0.97, 1e9);
+        line(&mut chars, 17, 0, "remote: Resolving deltas: 100% (2/2), completed with 2 local objects.", OUT, p0 + 1.45, 1e9);
+        line(&mut chars, 18, 0, "To github.com:dev/blink.git", OUT, p0 + 1.7, 1e9);
+        line(&mut chars, 19, 0, "   3f9c2a1..8b1e4d0  main -> main", OUT, p0 + 1.7, 1e9);
+        let pg = p0 + 1.8;
+        prompt(&mut chars, 20, pg);
+        let kg = typed(&mut chars, 20, 4, "gh run watch", pg + 0.45, 11.0, 4);
+        let enter_g = kg[kg.len() - 1] + 0.22;
+
+        // gh run watch (cli/cli pkg/cmd/run/watch): the alternate screen,
+        // redrawn at each refresh until the run is done, then its last
+        // state printed on the main screen
+        let alt = (enter_g + 0.35, cut::ALT_OFF);
+        let steps = [
+            "Set up job",
+            "Run actions/checkout@v4",
+            "Run actions/setup-node@v4",
+            "Run npm ci",
+            "Run npm run build",
+            "Run npm test",
+            "Post Run actions/setup-node@v4",
+            "Post Run actions/checkout@v4",
+            "Complete job",
+        ];
+        let jobs_at = alt.0 + 2.3;
+        let steps_at = jobs_at + 1.0;
+        // each step's tick, in the cut's time: the programmer watches the
+        // first four, and goes once the build is under way
+        let done = [steps_at + 0.6, steps_at + 1.6, steps_at + 2.4, steps_at + 3.4, 18.6, 20.4, 21.4, 21.9, 22.4];
+        let gl = |chars: &mut Vec<Ch>, row: i32, col: i32, s: &str, colour, on: f32, off: f32| {
+            for (i, ch) in s.chars().enumerate() {
+                if ch != ' ' {
+                    chars.push(Ch { col: col + i as i32, row, ch, colour, on, off, alt: true });
+                }
+            }
+        };
+        let (a0, a1) = alt;
+        gl(&mut chars, 0, 0, "Refreshing run status every 3 seconds. Press Ctrl+C to quit.", TYPED, a0, a1);
+        gl(&mut chars, 2, 0, "*", YELLOW, a0, a1);
+        gl(&mut chars, 2, 2, "main", TYPED, a0, a1);
+        gl(&mut chars, 2, 7, "CI \u{b7}", OUT, a0, a1);
+        gl(&mut chars, 2, 12, "12838390117", CYAN, a0, a1);
+        gl(&mut chars, 3, 0, "Triggered via push less than a minute ago", OUT, a0, a1);
+        gl(&mut chars, 5, 0, "JOBS", TYPED, jobs_at, a1);
+        gl(&mut chars, 6, 0, "*", YELLOW, jobs_at, a1);
+        gl(&mut chars, 6, 2, "build", TYPED, jobs_at, a1);
+        gl(&mut chars, 6, 8, "(ID", OUT, jobs_at, a1);
+        gl(&mut chars, 6, 12, "35791626354", CYAN, jobs_at, a1);
+        gl(&mut chars, 6, 23, ")", OUT, jobs_at, a1);
+        for (i, (s, d)) in steps.iter().zip(done).enumerate() {
+            let row = 7 + i as i32;
+            gl(&mut chars, row, 2, "*", YELLOW, steps_at, d);
+            gl(&mut chars, row, 2, "\u{2713}", GREEN, d, a1);
+            gl(&mut chars, row, 4, s, OUT, steps_at, a1);
+        }
+
+        // the report on the main screen: the last state, then the verdict
+        let r = 21;
+        let at = cut::ALT_OFF;
+        line(&mut chars, r, 0, "\u{2713}", GREEN, at, 1e9);
+        line(&mut chars, r, 2, "main", TYPED, at, 1e9);
+        line(&mut chars, r, 7, "CI \u{b7}", OUT, at, 1e9);
+        line(&mut chars, r, 12, "12838390117", CYAN, at, 1e9);
+        line(&mut chars, r + 1, 0, "Triggered via push about 1 minute ago", OUT, at, 1e9);
+        line(&mut chars, r + 3, 0, "JOBS", TYPED, at, 1e9);
+        line(&mut chars, r + 4, 0, "\u{2713}", GREEN, at, 1e9);
+        line(&mut chars, r + 4, 2, "build in 1m12s", TYPED, at, 1e9);
+        line(&mut chars, r + 4, 17, "(ID", OUT, at, 1e9);
+        line(&mut chars, r + 4, 21, "35791626354", CYAN, at, 1e9);
+        line(&mut chars, r + 4, 32, ")", OUT, at, 1e9);
+        for (i, s) in steps.iter().enumerate() {
+            line(&mut chars, r + 5 + i as i32, 2, "\u{2713}", GREEN, at, 1e9);
+            line(&mut chars, r + 5 + i as i32, 4, s, OUT, at, 1e9);
+        }
+        let v = r + 5 + steps.len() as i32 + 1;
+        line(&mut chars, v, 0, "\u{2713}", GREEN, at, 1e9);
+        line(&mut chars, v, 2, "Run", OUT, at, 1e9);
+        line(&mut chars, v, 6, "CI", TYPED, at, 1e9);
+        line(&mut chars, v, 9, "(", OUT, at, 1e9);
+        line(&mut chars, v, 10, "12838390117", CYAN, at, 1e9);
+        line(&mut chars, v, 21, ") completed with 'success'", OUT, at, 1e9);
+        assert_eq!(v + 1, HOME_ROW);
+        let pr = cut::ALT_OFF + 0.05;
+        prompt(&mut chars, HOME_ROW, pr);
+
+        // the film again, on the prompt where the cursor wakes
+        let hello_times = [19.0, 19.68, 20.35, 20.85, 21.3].map(cut_of);
+        let hello_del = [69.36, 69.47, 69.58, 69.69, 69.8].map(cut_of);
         for (i, ch) in "hello".chars().enumerate() {
-            chars.push(Ch { col: 4 + i as i32, row: 12, ch, colour: TYPED, on: hello_times[i], off: hello_del[4 - i] });
+            chars.push(Ch { col: 4 + i as i32, row: HOME_ROW, ch, colour: TYPED, on: hello_times[i], off: hello_del[4 - i], alt: false });
         }
-        let k3 = typed(&mut chars, 12, 4, "git status", t::TYPE3, 9.5, 3);
-        line(&mut chars, 13, 0, "On branch main", OUT, t::OUT3, 1e9);
-        line(&mut chars, 14, 0, "Untracked files:", OUT, t::OUT3, 1e9);
-        line(&mut chars, 15, 0, "        world/", RED, t::OUT3, 1e9);
-        prompt(&mut chars, 17, t::PROMPT4);
-        let mut keystrokes = k1;
-        keystrokes.push(t::ENTER1);
-        keystrokes.extend(k2);
-        keystrokes.push(t::ENTER2);
-        keystrokes.extend(k3);
-        keystrokes.push(t::ENTER3);
-        Term { chars, keystrokes, hello_del }
+        let k3 = typed(&mut chars, HOME_ROW, 4, "git status", cut_of(t::TYPE3), 9.5, 3);
+        let (out3, prompt4) = (cut_of(t::OUT3), cut_of(t::PROMPT4));
+        line(&mut chars, HOME_ROW + 1, 0, "On branch main", OUT, out3, 1e9);
+        line(&mut chars, HOME_ROW + 2, 0, "Untracked files:", OUT, out3, 1e9);
+        line(&mut chars, HOME_ROW + 3, 0, "        world/", RED, out3, 1e9);
+        prompt(&mut chars, HOME_ROW + 5, prompt4);
+        Term {
+            chars,
+            keys: [k1, k2, kg, k3],
+            enter: [t::ENTER1, t::ENTER2, enter_g, cut_of(t::ENTER3)],
+            prompts: vec![t::PROMPT2, pg, pr, prompt4],
+            alt,
+            hello_del,
+        }
     }
 
-    /// The visible characters at time t.
-    pub fn visible(&self, tt: f32) -> impl Iterator<Item = &Ch> {
-        self.chars.iter().filter(move |c| tt >= c.on && tt < c.off)
+    fn on_alt(&self, s: f32) -> bool {
+        (self.alt.0..self.alt.1).contains(&s)
     }
 
-    /// (col, row) of the insertion point.
-    pub fn insertion(&self, tt: f32) -> (i32, i32) {
-        let k = &self.keystrokes;
-        let count = |a: usize, b: usize| k[a..b].iter().filter(|&&x| x <= tt).count() as i32;
-        if tt < t::TYPE1 {
+    /// The cursor's (col, row) in the session.
+    fn insertion_raw(&self, s: f32) -> (i32, i32) {
+        let n = |k: usize| self.keys[k].iter().filter(|&&x| x <= s).count() as i32;
+        let e = &self.enter;
+        if self.on_alt(s) {
+            let last = self.chars.iter().filter(|c| c.alt && s >= c.on && s < c.off).map(|c| c.row).max().unwrap_or(0);
+            return (0, last + 1);
+        }
+        let (pg, pr, p4) = (self.prompts[1], self.prompts[2], self.prompts[3]);
+        if s < t::TYPE1 {
             (4, 7)
-        } else if tt < t::ENTER1 {
-            (4 + count(0, 19), 7)
-        } else if tt < t::PROMPT2 {
+        } else if s < e[0] {
+            (4 + n(0), 7)
+        } else if s < t::PROMPT2 {
             (0, 8)
-        } else if tt < t::TYPE2 {
-            (4, 10)
-        } else if tt < t::ENTER2 {
-            (4 + count(20, 28), 10)
-        } else if tt < t::PROMPT3 {
-            (0, 11)
-        } else if tt < t::DIVE {
-            HOME
-        } else if tt < self.hello_del[0] {
-            (9, 12)
-        } else if tt < t::TYPE3 {
-            (9 - self.hello_del.iter().filter(|&&d| d <= tt).count() as i32, 12)
-        } else if tt < t::ENTER3 {
-            (4 + count(29, 39), 12)
-        } else if tt < t::PROMPT4 {
-            (0, 13)
+        } else if s < e[1] {
+            (4 + n(1), 10)
+        } else if s < pg {
+            let last = self.chars.iter().filter(|c| !c.alt && c.row > 10 && s >= c.on && s < c.off).map(|c| c.row).max().unwrap_or(10);
+            (0, last + 1)
+        } else if s < e[2] {
+            (4 + n(2), 20)
+        } else if s < pr {
+            (0, 21)
+        } else if s < cut_of(t::DIVE) {
+            (HOME.0, HOME_ROW)
+        } else if s < self.hello_del[0] {
+            (9, HOME_ROW)
+        } else if s < self.keys[3][0] {
+            (9 - self.hello_del.iter().filter(|&&d| d <= s).count() as i32, HOME_ROW)
+        } else if s < e[3] {
+            (4 + n(3), HOME_ROW)
+        } else if s < p4 {
+            (0, HOME_ROW + 1)
         } else {
-            (4, 17)
+            (4, HOME_ROW + 5)
         }
     }
 
-    fn last_key(&self, tt: f32) -> f32 {
-        self.keystrokes
+    /// How far the main screen has scrolled: the lowest row printed so
+    /// far, or the cursor's, kept on screen.
+    fn scroll(&self, s: f32) -> i32 {
+        let printed = self.chars.iter().filter(|c| !c.alt && c.on <= s).map(|c| c.row).max().unwrap_or(0);
+        let cur = if self.on_alt(s) { 0 } else { self.insertion_raw(s).1 };
+        (printed.max(cur) - (ROWS - 1)).max(0)
+    }
+
+    /// The characters on screen at cut time `s`, in screen rows.
+    pub fn visible(&self, s: f32) -> Vec<Ch> {
+        let alt = self.on_alt(s);
+        let sc = if alt { 0 } else { self.scroll(s) };
+        self.chars
             .iter()
-            .chain([t::PROMPT2, t::PROMPT3, t::PROMPT4, t::DIVE].iter())
+            .filter(|c| c.alt == alt && s >= c.on && s < c.off)
+            .map(|c| Ch { row: c.row - sc, ..*c })
+            .filter(|c| (0..ROWS).contains(&c.row))
+            .collect()
+    }
+
+    /// (col, row) of the insertion point, on screen.
+    pub fn insertion(&self, s: f32) -> (i32, i32) {
+        let (c, r) = self.insertion_raw(s);
+        (c, if self.on_alt(s) { r } else { r - self.scroll(s) })
+    }
+
+    fn last_key(&self, s: f32) -> f32 {
+        self.keys
+            .iter()
+            .flatten()
+            .chain(self.enter.iter())
+            .chain(self.prompts.iter())
+            .chain([self.alt.0, cut_of(t::DIVE)].iter())
             .chain(self.hello_del.iter())
             .copied()
-            .filter(|&k| k <= tt)
+            .filter(|&k| k <= s)
             .fold(-10.0, f32::max)
     }
 
     /// The 2D block cursor: on or off, blinking after each keystroke.
-    pub fn block_glow(&self, tt: f32) -> f32 {
-        if (t::POP..t::DIVE).contains(&tt) {
+    pub fn block_glow(&self, s: f32) -> f32 {
+        if (cut_of(t::POP)..cut_of(t::DIVE)).contains(&s) {
             return 0.0;
         }
-        if (t::WAKE..t::POP).contains(&tt) {
+        if (cut_of(t::WAKE)..cut_of(t::POP)).contains(&s) {
             return 1.0;
         }
-        let since = tt - self.last_key(tt);
+        let since = s - self.last_key(s);
         let mut g = if since < 0.53 { 1.0 } else if (since - 0.53) % 1.06 < 0.53 { 0.0 } else { 1.0 };
-        for tw in [t::WINK, t::WINK + 0.26] {
-            if tw <= tt && tt < tw + 0.12 {
+        for tw in [t::WINK, t::WINK + 0.26].map(cut_of) {
+            if tw <= s && s < tw + 0.12 {
                 g = 0.0;
             }
         }
@@ -326,13 +557,15 @@ pub fn glance(tt: f32) -> f32 {
 }
 
 /// The programmer's position (the silhouette's origin) and whether present.
-pub fn person(tt: f32) -> ([f32; 3], bool) {
+/// They breathe on the cut's clock `s`, so they go on breathing while the
+/// film's clock holds.
+pub fn person(tt: f32, s: f32) -> ([f32; 3], bool) {
     let seat = [-0.05, -0.50, 0.70];
     let away = [-1.4, -0.9, 0.95];
     let up = [seat[0], seat[1] - 0.15, seat[2] + 0.32];
     let mix = |a: [f32; 3], b: [f32; 3], u: f32| [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)];
     if tt < t::STAND {
-        return ([seat[0], seat[1], seat[2] + 0.004 * (tt * 2.2).sin()], true);
+        return ([seat[0], seat[1], seat[2] + 0.004 * (s * 2.2).sin()], true);
     }
     if tt < t::WALK {
         return (mix(seat, up, smooth(inv(t::STAND, t::WALK, tt))), true);

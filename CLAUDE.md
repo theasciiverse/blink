@@ -14,5 +14,7 @@ design, the decisions and what each take taught. Update that, not this file, wit
 - Run: `cargo run --release -- --play`; frames with `--t=...,... --out=DIR`, previews with
   `../cine/tools/preview.py`; `--probe=T,X,Y` says what a ray hits
 - Lab output (renders, passes, videos) stays out of git; scripts go in
-- The opening on the viewer's real terminal (typed session, then the wave, then the cut to over the shoulder) is
-  `src/opening.rs`, designed in `../cine/DESIGN.md`; `--no-opening` skips it
+- The cut departs from the film: it opens on the viewer's real terminal (`src/opening.rs`), pulls back to the
+  screen on black, lights the room, and holds on the build's output. Film time and the cut's time are mapped in
+  `src/timeline.rs` (`INSERTS`, `film`, `cut_of`); `--t`, `--from` and `--to` are the cut's. Designed in
+  `../cine/DESIGN.md` ("The opening, second take"); `--no-opening` renders the session instead of plain characters
