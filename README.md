@@ -52,5 +52,6 @@ its copyright notice is in `LICENSE`.
 
 The sound effects and the score were generated for this version on our own machine with Stable Audio 3 Small SFX and
 Small Music by Stability AI
-(Stability AI Community License; the outputs are ours). Playback uses the cpal and lewton crates (Apache-2.0 and
-MIT/Apache-2.0).
+(Stability AI Community License; the outputs are ours). Sounds are decoded with the lewton crate
+(MIT/Apache-2.0); on Linux they play through the system's ALSA library, opened at runtime, so a machine without it
+plays the film silent; on macOS and Windows through the cpal crate (Apache-2.0).

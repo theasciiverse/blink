@@ -9,11 +9,15 @@ license = "MIT"
 cine = { path = "../cine" }
 glam = "0.30"
 crossterm = "0.29"
-cpal = "0.15"
 lewton = "0.10"
 
 [profile.release]
 opt-level = 3
+strip = true
+
+# Linux opens ALSA itself, at runtime (src/sound.rs); elsewhere cpal
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.15"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -7,7 +7,6 @@
 //! (`--mix=FILE.wav`), so what is measured is what plays.
 
 use crate::timeline;
-use std::sync::Arc;
 
 /// A cue in the film's own time: when, which sound, for how long (a sound
 /// with a length is trimmed and faded to it, as mix.py does), and how many
@@ -428,58 +427,190 @@ fn soft_clip(x: f32) -> f32 {
 
 /// The live stream. It plays the mix from cut time `from`, counting its
 /// own frames from the moment it starts, which is when the picture's clock
-/// starts. None when there is no sound device: the film plays silent.
-pub struct Player {
-    _stream: cpal::Stream,
-}
+/// starts. None when there is no sound: the film plays silent.
+pub use backend::start;
 
-pub fn start(mixer: Arc<Mixer>, from: f32) -> Option<Player> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let device = cpal::default_host().default_output_device()?;
-    let config = device.default_output_config().ok()?;
-    let rate = config.sample_rate().0;
-    let ch = config.channels() as usize;
-    let mut n = 0u64;
-    let mut tmp: Vec<f32> = Vec::new();
-    // the next block, as interleaved floats in the device's channel count
-    let mut fill = move |len: usize, out: &mut dyn FnMut(usize, f32)| {
-        let frames = len / ch;
-        tmp.resize(2 * frames, 0.0);
-        mixer.render(from as f64 + n as f64 / rate as f64, rate, &mut tmp);
-        n += frames as u64;
-        for f in 0..frames {
-            for c in 0..ch {
-                let v = match (ch, c) {
-                    (1, _) => 0.5 * (tmp[2 * f] + tmp[2 * f + 1]),
-                    (_, 0 | 1) => tmp[2 * f + c],
-                    _ => 0.0,
-                };
-                out(f * ch + c, v);
+/// Linux: ALSA, opened only when sound starts (dlopen of libasound.so.2),
+/// so the binary does not need it to run: a machine without it, a minimal
+/// server or container, plays the film silent instead of refusing to start.
+/// Five calls of the ALSA API; PipeWire and PulseAudio answer through it.
+#[cfg(target_os = "linux")]
+mod backend {
+    use super::{Mixer, RATE};
+    use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    type Pcm = *mut c_void;
+    // from alsa/pcm.h
+    const STREAM_PLAYBACK: c_int = 0;
+    const ACCESS_RW_INTERLEAVED: c_int = 3;
+    const FORMAT_S16_LE: c_int = 2;
+    /// how far ahead of the speaker the mix is written, microseconds
+    const LATENCY_US: c_uint = 50_000;
+    const BLOCK: usize = 512;
+
+    struct Alsa {
+        open: unsafe extern "C" fn(*mut Pcm, *const c_char, c_int, c_int) -> c_int,
+        set_params: unsafe extern "C" fn(Pcm, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int,
+        writei: unsafe extern "C" fn(Pcm, *const c_void, c_ulong) -> c_long,
+        recover: unsafe extern "C" fn(Pcm, c_int, c_int) -> c_int,
+        close: unsafe extern "C" fn(Pcm) -> c_int,
+    }
+
+    fn load(lib: &str) -> Option<Alsa> {
+        let name = std::ffi::CString::new(lib).ok()?;
+        // SAFETY: dlopen and dlsym with valid C strings; each symbol is cast to
+        // its signature in alsa/pcm.h
+        unsafe {
+            let h = libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+            if h.is_null() {
+                return None;
+            }
+            let sym = |n: &str| {
+                let n = std::ffi::CString::new(n).unwrap();
+                let p = libc::dlsym(h, n.as_ptr());
+                (!p.is_null()).then_some(p)
+            };
+            Some(Alsa {
+                open: std::mem::transmute::<*mut c_void, _>(sym("snd_pcm_open")?),
+                set_params: std::mem::transmute::<*mut c_void, _>(sym("snd_pcm_set_params")?),
+                writei: std::mem::transmute::<*mut c_void, _>(sym("snd_pcm_writei")?),
+                recover: std::mem::transmute::<*mut c_void, _>(sym("snd_pcm_recover")?),
+                close: std::mem::transmute::<*mut c_void, _>(sym("snd_pcm_close")?),
+            })
+        }
+    }
+
+    /// Stops the writer when dropped.
+    pub struct Player {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for Player {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
             }
         }
-    };
-    let err = |_| {};
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => device
-            .build_output_stream(&config.into(), move |d: &mut [f32], _: &_| fill(d.len(), &mut |i, v| d[i] = v), err, None)
-            .ok()?,
-        cpal::SampleFormat::I16 => device
-            .build_output_stream(
-                &config.into(),
-                move |d: &mut [i16], _: &_| fill(d.len(), &mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16),
-                err,
-                None,
-            )
-            .ok()?,
-        _ => return None,
-    };
-    stream.play().ok()?;
-    Some(Player { _stream: stream })
+    }
+
+    pub fn start(mixer: Arc<Mixer>, from: f32) -> Option<Player> {
+        start_with("libasound.so.2", mixer, from)
+    }
+
+    pub(super) fn start_with(lib: &str, mixer: Arc<Mixer>, from: f32) -> Option<Player> {
+        let alsa = load(lib)?;
+        let mut pcm: Pcm = std::ptr::null_mut();
+        // SAFETY: the calls as alsa/pcm.h declares them, on a handle open() gave
+        unsafe {
+            if (alsa.open)(&mut pcm, c"default".as_ptr(), STREAM_PLAYBACK, 0) < 0 {
+                return None;
+            }
+            if (alsa.set_params)(pcm, FORMAT_S16_LE, ACCESS_RW_INTERLEAVED, 2, RATE, 1, LATENCY_US) < 0 {
+                (alsa.close)(pcm);
+                return None;
+            }
+        }
+        struct Handle(Pcm);
+        // SAFETY: the handle is used by the writer thread alone from here on
+        unsafe impl Send for Handle {}
+        let handle = Handle(pcm);
+        let stop = Arc::new(AtomicBool::new(false));
+        let quit = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let pcm = handle;
+            let mut f = vec![0f32; 2 * BLOCK];
+            let mut s = vec![0i16; 2 * BLOCK];
+            let mut n = 0u64;
+            while !quit.load(Ordering::Relaxed) {
+                mixer.render(from as f64 + n as f64 / RATE as f64, RATE, &mut f);
+                for (o, x) in s.iter_mut().zip(&f) {
+                    *o = (x.clamp(-1.0, 1.0) * 32767.0) as i16;
+                }
+                let mut done = 0usize;
+                while done < BLOCK && !quit.load(Ordering::Relaxed) {
+                    // SAFETY: writes frames from our buffer; blocks until the
+                    // device has room, which paces this loop to the speaker
+                    let r = unsafe { (alsa.writei)(pcm.0, s[2 * done..].as_ptr() as *const c_void, (BLOCK - done) as c_ulong) };
+                    if r >= 0 {
+                        done += r as usize;
+                    } else if unsafe { (alsa.recover)(pcm.0, r as c_int, 1) } < 0 {
+                        return;
+                    }
+                }
+                n += BLOCK as u64;
+            }
+            // SAFETY: the handle open() gave, closed once
+            unsafe {
+                (alsa.close)(pcm.0);
+            }
+        });
+        Some(Player { stop, thread: Some(thread) })
+    }
+}
+
+/// macOS and Windows: cpal, on audio the system always has.
+#[cfg(not(target_os = "linux"))]
+mod backend {
+    use super::Mixer;
+    use std::sync::Arc;
+
+    pub struct Player {
+        _stream: cpal::Stream,
+    }
+
+    pub fn start(mixer: Arc<Mixer>, from: f32) -> Option<Player> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let device = cpal::default_host().default_output_device()?;
+        let config = device.default_output_config().ok()?;
+        let rate = config.sample_rate().0;
+        let ch = config.channels() as usize;
+        let mut n = 0u64;
+        let mut tmp: Vec<f32> = Vec::new();
+        // the next block, as interleaved floats in the device's channel count
+        let mut fill = move |len: usize, out: &mut dyn FnMut(usize, f32)| {
+            let frames = len / ch;
+            tmp.resize(2 * frames, 0.0);
+            mixer.render(from as f64 + n as f64 / rate as f64, rate, &mut tmp);
+            n += frames as u64;
+            for f in 0..frames {
+                for c in 0..ch {
+                    let v = match (ch, c) {
+                        (1, _) => 0.5 * (tmp[2 * f] + tmp[2 * f + 1]),
+                        (_, 0 | 1) => tmp[2 * f + c],
+                        _ => 0.0,
+                    };
+                    out(f * ch + c, v);
+                }
+            }
+        };
+        let err = |_| {};
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => device
+                .build_output_stream(&config.into(), move |d: &mut [f32], _: &_| fill(d.len(), &mut |i, v| d[i] = v), err, None)
+                .ok()?,
+            cpal::SampleFormat::I16 => device
+                .build_output_stream(
+                    &config.into(),
+                    move |d: &mut [i16], _: &_| fill(d.len(), &mut |i, v| d[i] = (v.clamp(-1.0, 1.0) * 32767.0) as i16),
+                    err,
+                    None,
+                )
+                .ok()?,
+            _ => return None,
+        };
+        stream.play().ok()?;
+        Some(Player { _stream: stream })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn every_cue_has_its_sound_and_the_mix_renders() {
@@ -488,6 +619,13 @@ mod tests {
         let mut buf = vec![0f32; 2 * RATE as usize];
         m.render(1.0, RATE, &mut buf);
         assert!(buf.iter().any(|x| x.abs() > 1e-4), "the opening's typing is heard");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn without_alsa_the_film_plays_silent() {
+        let m = Arc::new(Mixer::new());
+        assert!(backend::start_with("libasound-not-here.so.2", m, 0.0).is_none());
     }
 }
 
