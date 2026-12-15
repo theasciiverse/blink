@@ -19,7 +19,7 @@ cargo run --release -- --t=3,9.9 --out=DIR # frames as .ans and .cells
 python3 -I ../cine/tools/preview.py DIR/f00239.cells f00239.png
 ```
 
-So far: the whole film, 0 to 84 s, opening on your own terminal as the programmer pushes and watches the build start, then the cursor's night: out of the screen, across the keyboard and the desk, up the screen, out under the window and over the city to dawn, home again before the programmer comes back, and the title.
+So far: the whole film, 0 to 84 s, opening on your own terminal as the programmer pushes and watches the build start, then the cursor's night: out of the screen, across the keyboard and the desk, up the screen, out under the window and over the city to dawn, home again before the programmer comes back, the title, and a last line from Asciiverse.
 
 ## Where things are
 

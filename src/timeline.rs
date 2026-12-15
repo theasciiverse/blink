@@ -133,9 +133,12 @@ pub fn cut_of(tt: f32) -> f32 {
     tt + INSERTS.iter().filter(|i| i.0 < tt).map(|i| i.1).sum::<f32>()
 }
 
+/// Ours after the film's end, on the title: Asciiverse's line (title.rs).
+pub const TAIL: f32 = 3.0;
+
 /// Where the cut ends.
 pub fn end() -> f32 {
-    cut_of(END)
+    cut_of(END + TAIL)
 }
 
 /// The light in the room at cut time `s`: (the screen's light on the room,
