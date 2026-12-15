@@ -28,6 +28,7 @@ design, the decisions and what each take taught. Update that, not this file, wit
   `src/timeline.rs` (`INSERTS`, `film`, `cut_of`); `--t`, `--from` and `--to` are the cut's. Designed in
   `../cine/DESIGN.md` ("The opening, second take"); `--no-opening` renders the session instead of plain characters
 - Release: `./release.sh` builds the Linux (x86_64, aarch64, glibc 2.31, not musl: wgpu and ALSA load at runtime) and
-  Windows archives with SHA256SUMS into `dist/`, attached to a `v*` GitHub release; macOS needs Apple's SDK, so a
-  macOS runner with read access to cine. The catalog preview is `asciiverse/blink.cast` (castrec, trimmed, recast to
+  Windows archives with SHA256SUMS into `dist/`, attached to a `v*` GitHub release; macOS is built by cine's
+  `blink-macos` workflow (cine is private and the org has deploy keys off; there it reads both), and its artifacts
+  are added to the release with their lines in SHA256SUMS. The catalog preview is `asciiverse/blink.cast` (castrec, trimmed, recast to
   stay under Pages' 25 MiB), copied to hub's `site/casts/`
