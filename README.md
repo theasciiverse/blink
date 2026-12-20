@@ -1,3 +1,7 @@
+<p align="center"><a href="https://asciiverse.sh"><img src="https://asciiverse.sh/img/logo.png" alt="Asciiverse: where text comes alive" width="396"></a></p>
+
+> Part of [Asciiverse](https://asciiverse.sh), a free collection of over 400 terminal games and programs, old and new, installed and launched by one small client, [av](https://asciiverse.sh/get-av.html). To watch this one: `av install blink`
+
 # blink, for the terminal
 
 Apoorv Darshan's short film *blink* (a [Compilm](https://github.com/apoorvdarshan/compilm) film, 84 s), made again
