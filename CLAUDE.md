@@ -30,5 +30,6 @@ design, the decisions and what each take taught. Update that, not this file, wit
 - Release: `./release.sh` builds the Linux (x86_64, aarch64, glibc 2.31, not musl: wgpu and ALSA load at runtime) and
   Windows archives with SHA256SUMS into `dist/`, attached to a `v*` GitHub release; macOS is built by cine's
   `blink-macos` workflow (cine is private and the org has deploy keys off; there it reads both), and its artifacts
-  are added to the release with their lines in SHA256SUMS. The catalog preview is `asciiverse/blink.cast` (castrec, trimmed, recast to
+  are added to the release with their lines in SHA256SUMS; Windows ARM64 (aarch64-pc-windows-msvc, Rust 1.93.1,
+  crt-static) likewise by cine's `blink-windows-arm64` workflow (added to v1.0.0 on 2026-12-22). The catalog preview is `asciiverse/blink.cast` (castrec, trimmed, recast to
   stay under Pages' 25 MiB), copied to hub's `site/casts/`
